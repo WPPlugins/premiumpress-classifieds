@@ -132,7 +132,7 @@ final class PPClassifieds_Listings_Grid {
 		wp_enqueue_style( 'ppclassifieds-frontend' );
 
 		if ( ! $query->have_posts() ) {
-			return '<div class="ppd"><p class="ppd-empty">' . esc_html__( 'No listings found.', 'premiumpress-classifieds' ) . '</p></div>';
+			return '<div class="ppd"><p class="ppd-empty">' . esc_html( sprintf( /* translators: %s: plural item name, e.g. listings, jobs */ __( 'No %s found.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::many() ) ) . '</p></div>';
 		}
 
 		$out  = '<div class="ppd">' . self::cards( $query, ! empty( $a['excerpt'] ), $columns );

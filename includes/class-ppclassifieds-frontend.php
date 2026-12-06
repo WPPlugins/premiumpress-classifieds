@@ -24,6 +24,26 @@ final class PPClassifieds_Frontend {
 		add_filter( 'the_content', array( $this, 'single_content' ), 20 );
 		add_action( 'wp_head', array( $this, 'schema' ) );
 		add_action( 'init', array( $this, 'block_template' ) );
+		add_filter( 'template_include', array( $this, 'classic_archive' ), 20 );
+	}
+
+	/**
+	 * Classic themes: category, location and tag pages show the directory grid
+	 * instead of the theme's blog-style archive, unless the theme has its own.
+	 *
+	 * @param string $template
+	 */
+	public function classic_archive( $template ): string {
+		$template = (string) $template;
+		if ( wp_is_block_theme() || ! PPClassifieds_Search::archive_term() ) {
+			return $template;
+		}
+		$tax = get_queried_object()->taxonomy;
+		if ( locate_template( array( 'taxonomy-' . $tax . '.php', 'ppclassifieds/archive-listing.php' ) ) ) {
+			return locate_template( array( 'taxonomy-' . $tax . '.php', 'ppclassifieds/archive-listing.php' ) );
+		}
+		wp_enqueue_style( 'ppclassifieds-frontend' );
+		return PPCLASSIFIEDS_DIR . 'templates/archive-listing.php';
 	}
 
 	/**
@@ -48,6 +68,23 @@ final class PPClassifieds_Frontend {
 				'post_types'  => array( PPClassifieds_Post_Types::TYPE ),
 			)
 		);
+		// Category, location and tag pages: the directory's search and cards, not a blog list.
+		$archive = (string) file_get_contents( PPCLASSIFIEDS_DIR . 'templates/block/archive-listing.html' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- local file.
+		$names   = array(
+			PPClassifieds_Post_Types::TAX_CATEGORY => sprintf( /* translators: %s: what the site is, capitalised, e.g. Directory */ __( '%s category', 'premiumpress-classifieds' ), PPClassifieds_Profiles::noun( true ) ),
+			PPClassifieds_Post_Types::TAX_LOCATION => sprintf( /* translators: %s: what the site is, capitalised, e.g. Directory */ __( '%s location', 'premiumpress-classifieds' ), PPClassifieds_Profiles::noun( true ) ),
+			PPClassifieds_Post_Types::TAX_TAG      => sprintf( /* translators: %s: what the site is, capitalised, e.g. Directory */ __( '%s tag', 'premiumpress-classifieds' ), PPClassifieds_Profiles::noun( true ) ),
+		);
+		foreach ( $names as $tax => $title ) {
+			register_block_template(
+				'ppclassifieds//taxonomy-' . $tax,
+				array(
+					'title'       => $title,
+					'description' => sprintf( /* translators: %s: what the site is, e.g. directory, job board */ __( 'Shows the %s search and cards, filtered to one category, location or tag.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::noun() ),
+					'content'     => $archive,
+				)
+			);
+		}
 	}
 
 	public function register_assets(): void {
@@ -103,8 +140,21 @@ final class PPClassifieds_Frontend {
 			array(
 				'post_id' => $post_id,
 				'content' => $content,
+				'full'    => self::template_leaves_title(),
 			)
 		);
+	}
+
+	/**
+	 * True when the block template in use has no title or main-photo block of its
+	 * own (the plugin's template), so the listing page shows them itself.
+	 */
+	private static function template_leaves_title(): bool {
+		global $_wp_current_template_content;
+		if ( ! wp_is_block_theme() || ! is_string( $_wp_current_template_content ) || '' === $_wp_current_template_content ) {
+			return false;
+		}
+		return false === strpos( $_wp_current_template_content, 'wp:post-title' ) && false === strpos( $_wp_current_template_content, 'wp:post-featured-image' );
 	}
 
 	/** LocalBusiness structured data for the single listing page. */

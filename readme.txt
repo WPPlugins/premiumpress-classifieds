@@ -4,7 +4,7 @@ Tags: classifieds, classified ads, buy and sell, marketplace, listings
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -49,6 +49,8 @@ Let people post and look after their own ads.
 
 Safe, fast and easy to set up on any site.
 
+* **Your own dashboard**: new ads, members and reports at a glance, with a settings search and a dark mode, all inside the plugin's own screens.
+* **Design**: keep your theme's style or switch on the built-in design, then set your logo, brand colours and fonts on one Brand page with a live preview.
 * **Spam protection** on every public form, with no puzzles and no third-party services.
 * **Blocks** for search, ad grids, the posting form and My ads, plus matching shortcodes for classic sites.
 * **Lightweight**: nothing loads on pages that don't use it. The map library is bundled; no code comes from outside servers.
@@ -57,7 +59,9 @@ Safe, fast and easy to set up on any site.
 
 Up and running in minutes.
 
-* **Setup wizard and sample content**: six example ads with real map positions, removable in one click.
+* **Setup wizard and sample content**: pick what your site is about (from general classifieds to vehicles, pets or room rentals) and your town. It adds matching categories, and six example ads with photos and real map positions that you can remove in one click.
+* **Import and export**: download every ad as a CSV file, edit it in a spreadsheet and import it back, or bring in ads from any CSV file, with photos fetched from their web addresses.
+* **Switch from another plugin**: copy your ads from Classified Listing, WPAdverts or AWP Classifieds, with their categories, places, prices, contact details, map position and photos.
 
 = Need more? =
 
@@ -143,23 +147,43 @@ The plugin uses these services only as described here.
 == Credits ==
 
 * [Leaflet](https://leafletjs.com/) 1.9.4 (BSD 2-Clause), bundled for maps. Its licence is in `assets/vendor/leaflet/LICENSE`.
+* The sample photos in `assets/sample/` come from the PremiumPress Classifieds theme's own sample content and are released under the same licence as the plugin (GPLv2 or later).
+* Fonts: [Inter](https://rsms.me/inter/) and [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans), bundled in `assets/fonts/` under the SIL Open Font License 1.1 (see `assets/fonts/OFL.txt`). They load from the plugin, never from another website.
+* The niche icons in `assets/niches/` were made for this plugin and are released under the same licence as the plugin (GPLv2 or later).
+* The design pictures in `assets/designs/` are screenshots of PremiumPress's own designs and are released under the same licence as the plugin (GPLv2 or later).
 
 == Screenshots ==
 
 1. What you get, free.
-2. Search with price, ad type and a map.
-3. An ad page: photos, price, details, map and the message-the-seller form.
-4. The "Add an ad" form.
-5. My ads, with Mark as sold.
-6. The setup wizard.
-7. Editing an ad in the admin, with the drag-the-pin map.
+2. The dashboard: new ads, members and reports at a glance.
+3. The setup wizard.
+4. Editing an ad in the admin, with the drag-the-pin map.
+5. Ready-made designs for your classifieds pages.
+6. Brand settings with a live preview.
+7. Search with price, ad type and a map.
+8. An ad page: photos, price, details, map and the message-the-seller form.
+9. The "Add an ad" form.
+10. My ads, with Mark as sold.
 
 == Changelog ==
+
+= 1.1.0 =
+* New: a dashboard with new ads, members and reports at a glance, plus a settings search and a dark mode.
+* New: a setup wizard that starts from your kind of classifieds site and your area, adds matching categories, and lets you keep or remove the sample ads.
+* New: a Design section. Pick a ready-made look, then set your logo, brand colours, fonts and browser icon on one Brand page with a live preview.
+* New: Import / Export. Export your ads as a CSV file, edit them in a spreadsheet and import them back, or import ads from any CSV file.
+* New: copy your ads from Classified Listing, WPAdverts or AWP Classifieds.
+* New: add your own details to ads on the Custom Fields screen.
+* New: a fresh ad page design, and a drag-the-pin map on the "Add an ad" form when maps are on.
+* Improved: the Reports screen shows each report as a card, with one-click "Take offline" and "Dismiss".
 
 = 1.0.0 =
 * First release.
 
 == Upgrade Notice ==
+
+= 1.1.0 =
+A new dashboard, setup wizard and Design section, Import / Export, and copying ads from Classified Listing, WPAdverts or AWP Classifieds.
 
 = 1.0.0 =
 First release.

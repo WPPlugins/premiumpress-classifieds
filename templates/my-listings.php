@@ -90,6 +90,8 @@ $ppclassifieds_saved = PPClassifieds_Engage::favourite_ids( (int) $args['user_id
 		</ul>
 	<?php endif; ?>
 
+	<?php do_action( 'ppclassifieds_account_after_items', (int) $args['user_id'] ); ?>
+
 	<h2 class="ppd-account__title ppd-account__title--saved"><?php esc_html_e( 'Saved', 'premiumpress-classifieds' ); ?></h2>
 	<?php
 	// Saved items that are no longer published (deleted, expired, waiting for approval) are left out by the

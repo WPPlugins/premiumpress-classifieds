@@ -28,6 +28,7 @@ final class PPClassifieds_Settings {
 		add_action( 'admin_init', array( $this, 'maybe_redirect' ) );
 		add_action( 'admin_post_' . self::ACTION, array( $this, 'save_site_type' ) );
 		add_action( 'admin_post_' . self::PAGES_ACTION, array( $this, 'create_pages' ) );
+		add_action( 'admin_init', array( $this, 'old_pages_link' ) );
 		add_action( 'admin_post_' . self::SAMPLE_ACTION, array( $this, 'sample_action' ) );
 		add_action( 'admin_notices', array( $this, 'choose_notice' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( PPCLASSIFIEDS_FILE ), array( $this, 'action_links' ) );
@@ -59,7 +60,13 @@ final class PPClassifieds_Settings {
 		// The picker has no menu entry of its own; it is reached from the notice,
 		// the activation redirect and the General tab.
 		$hook = add_submenu_page( $parent, __( 'Set up PremiumPress', 'premiumpress-classifieds' ), '', 'manage_options', self::SETUP, array( $this, 'render_setup' ) );
-		remove_submenu_page( $parent, self::SETUP );
+		// Hidden from the menu only after WordPress has checked access (admin_head).
+		add_action(
+			'admin_head',
+			static function () use ( $parent ) {
+				remove_submenu_page( $parent, self::SETUP );
+			}
+		);
 		// A page removed from the menu loses its title; give it back before the admin header prints.
 		if ( $hook ) {
 			add_action(
@@ -143,7 +150,7 @@ final class PPClassifieds_Settings {
 		check_admin_referer( self::ACTION );
 		$key = isset( $_POST['site_type'] ) ? sanitize_key( wp_unslash( $_POST['site_type'] ) ) : '';
 		$ok  = PPClassifieds_Profiles::set( $key );
-		wp_safe_redirect( add_query_arg( 'updated', $ok ? 'site-type' : 'error', self::base_url() ) );
+		wp_safe_redirect( add_query_arg( 'updated', $ok ? 'site-type' : 'error', self::section_url( 'listings' ) ) );
 		exit;
 	}
 
@@ -156,133 +163,299 @@ final class PPClassifieds_Settings {
 		return $links;
 	}
 
+	/**
+	 * The settings groups, theme style: group => rows; each row opens its own panel.
+	 *
+	 * @return array<string, array{title:string, desc:string, icon:string, group:string, find:array<int, string>}>
+	 */
+	public static function sections(): array {
+		$out = array(
+			'listings' => array(
+				'title' => sprintf( /* translators: %s: plural item name, capitalised, e.g. Listings */ __( '%s & moderation', 'premiumpress-classifieds' ), PPClassifieds_Profiles::many( true ) ),
+				'desc'  => __( 'Approval before going live, how long items stay up, and the terms people agree to', 'premiumpress-classifieds' ),
+				'icon'  => 'shield',
+				'group' => 'general',
+				'find'  => array( __( 'Moderation', 'premiumpress-classifieds' ), sprintf( /* translators: %s: singular item name, capitalised, e.g. Listing */ __( '%s duration', 'premiumpress-classifieds' ), PPClassifieds_Profiles::one( true ) ), __( 'Terms page', 'premiumpress-classifieds' ), __( 'Site type', 'premiumpress-classifieds' ) ),
+			),
+			'email'    => array(
+				'title' => __( 'Email notifications', 'premiumpress-classifieds' ),
+				'desc'  => __( 'Emails to you about new submissions, and to owners when theirs is approved, rejected or about to expire', 'premiumpress-classifieds' ),
+				'icon'  => 'mail',
+				'group' => 'general',
+				'find'  => array( __( 'Emails', 'premiumpress-classifieds' ) ),
+			),
+			'maps'     => array(
+				'title' => __( 'Maps & location', 'premiumpress-classifieds' ),
+				'desc'  => __( 'OpenStreetMap maps, looking up map positions from an address, and miles or kilometres', 'premiumpress-classifieds' ),
+				'icon'  => 'map',
+				'group' => 'maps',
+				'find'  => array( __( 'Maps', 'premiumpress-classifieds' ), __( 'Address lookup', 'premiumpress-classifieds' ), __( 'Distances in', 'premiumpress-classifieds' ) ),
+			),
+			'pages'    => array(
+				'title' => __( 'Pages & sample content', 'premiumpress-classifieds' ),
+				'desc'  => __( 'The pages the plugin made for you, and the example items from setup', 'premiumpress-classifieds' ),
+				'icon'  => 'file',
+				'group' => 'content',
+				'find'  => array( __( 'Pages', 'premiumpress-classifieds' ), __( 'Sample content', 'premiumpress-classifieds' ), __( 'Create missing pages', 'premiumpress-classifieds' ) ),
+			),
+			'updates'  => array(
+				'title' => __( 'Plugin & updates', 'premiumpress-classifieds' ),
+				'desc'  => __( 'Check for updates, see the version you have, and turn on automatic updates', 'premiumpress-classifieds' ),
+				'icon'  => 'box',
+				'group' => 'plugin',
+				'find'  => array( __( 'Check for updates', 'premiumpress-classifieds' ), __( 'Automatic updates', 'premiumpress-classifieds' ), __( 'Version', 'premiumpress-classifieds' ) ),
+			),
+		);
+		if ( ! PPClassifieds_Profiles::has_section( 'location' ) ) {
+			unset( $out['maps'] );
+		}
+		return $out;
+	}
+
+	public static function section_url( string $section ): string {
+		if ( 'pages' === $section ) {
+			return PPClassifieds_Design::url( array( 'view' => 'pages' ) ); // Lives under Design.
+		}
+		return add_query_arg( 'section', $section, self::base_url() );
+	}
+
+	/** Old Settings links to the pages screen go to its home under Design. */
+	public function old_pages_link(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- a redirect only.
+		if ( isset( $_GET['page'], $_GET['section'] ) && self::PAGE === $_GET['page'] && 'pages' === $_GET['section'] ) {
+			wp_safe_redirect( self::section_url( 'pages' ) );
+			exit;
+		}
+	}
+
 	public function render(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
-		// Read-only tab switch; nothing is saved from the query string.
-		$tab  = isset( $_GET['tab'] ) && 'upgrade' === $_GET['tab'] ? 'upgrade' : 'general'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		$base = self::base_url();
-
-		wp_enqueue_style( 'ppclassifieds-admin', PPCLASSIFIEDS_URL . 'assets/css/admin.css', array(), PPCLASSIFIEDS_VERSION );
-
-		echo '<div class="wrap ppd-settings"><h1>' . esc_html__( 'PremiumPress Settings', 'premiumpress-classifieds' ) . '</h1>';
-		if ( isset( $_GET['updated'] ) && 'site-type' === $_GET['updated'] ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Site type saved.', 'premiumpress-classifieds' ) . '</p></div>';
-		}
-		echo '<nav class="nav-tab-wrapper">';
-		printf( '<a href="%s" class="nav-tab %s">%s</a>', esc_url( $base ), 'general' === $tab ? 'nav-tab-active' : '', esc_html__( 'General', 'premiumpress-classifieds' ) );
-		printf( '<a href="%s" class="nav-tab %s">%s</a>', esc_url( add_query_arg( 'tab', 'upgrade', $base ) ), 'upgrade' === $tab ? 'nav-tab-active' : '', esc_html__( 'Upgrade', 'premiumpress-classifieds' ) );
-		echo '</nav>';
+		// Read-only screen switches; nothing is saved from the query string.
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended
+		$tab     = isset( $_GET['tab'] ) && 'upgrade' === $_GET['tab'] ? 'upgrade' : 'general';
+		$section = isset( $_GET['section'] ) ? sanitize_key( wp_unslash( $_GET['section'] ) ) : '';
+		$saved   = isset( $_GET['settings-updated'] ) && 'true' === $_GET['settings-updated'];
+		$typed   = isset( $_GET['updated'] ) && 'site-type' === $_GET['updated'];
+		// phpcs:enable
 
 		if ( 'upgrade' === $tab ) {
+			$p = PPClassifieds_Profiles::current();
+			/* translators: %s: theme name, e.g. Directory theme */
+			PPClassifieds_Admin_UI::open( 'upgrade', __( 'Upgrade', 'premiumpress-classifieds' ), sprintf( __( 'Add more features with the PremiumPress %s.', 'premiumpress-classifieds' ), (string) $p['theme_name'] ) );
 			$this->render_upgrade();
+			PPClassifieds_Admin_UI::close();
+			return;
+		}
+
+		$sections = self::sections();
+		if ( isset( $sections[ $section ] ) ) {
+			// The theme's settings page: "All settings / Maps", the topic on the left, its rows on the right.
+			PPClassifieds_Admin_UI::open( 'settings', __( 'Settings', 'premiumpress-classifieds' ), sprintf( /* translators: %s: what the site is, e.g. directory, job board */ __( 'Configure how your %s behaves.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::noun() ) );
+			echo '<nav class="ppd-a-crumbs"><a href="' . esc_url( self::base_url() ) . '">';
+			PPClassifieds_Admin_UI::e_icon( 'back', 16 );
+			echo esc_html__( 'All settings', 'premiumpress-classifieds' ) . '</a><span>/</span><strong>' . esc_html( $sections[ $section ]['title'] ) . '</strong></nav>';
+			if ( $saved || $typed ) {
+				echo '<div class="ppd-a-note ppd-a-note--ok">' . esc_html( $typed ? __( 'Site type saved.', 'premiumpress-classifieds' ) : __( 'Settings saved.', 'premiumpress-classifieds' ) ) . '</div>';
+			}
+			$this->render_section( $section, $sections[ $section ] );
+			PPClassifieds_Admin_UI::close();
+			return;
+		}
+
+		PPClassifieds_Admin_UI::open( 'settings', __( 'Settings', 'premiumpress-classifieds' ), sprintf( /* translators: %s: what the site is, e.g. directory, job board */ __( 'Configure how your %s behaves.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::noun() ) );
+		if ( $saved ) {
+			echo '<div class="ppd-a-note ppd-a-note--ok">' . esc_html__( 'Settings saved.', 'premiumpress-classifieds' ) . '</div>';
+		}
+		$groups = array(
+			'general' => array( __( 'General', 'premiumpress-classifieds' ), sprintf( /* translators: %s: plural item name, e.g. listings, jobs */ __( 'Core settings that control how %s are added and kept.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::many() ) ),
+			'maps'    => array( __( 'Maps', 'premiumpress-classifieds' ), __( 'Where things are, and how far away.', 'premiumpress-classifieds' ) ),
+			'content' => array( __( 'Pages & content', 'premiumpress-classifieds' ), __( 'The pages visitors use and the sample items.', 'premiumpress-classifieds' ) ),
+			'plugin'  => array( __( 'Plugin & updates', 'premiumpress-classifieds' ), __( 'The version you have and its updates.', 'premiumpress-classifieds' ) ),
+		);
+		foreach ( $groups as $gkey => $g ) {
+			$rows = array_filter(
+				$sections,
+				static function ( $s ) use ( $gkey ) {
+					return $s['group'] === $gkey && 'content' !== $s['group']; // Directory pages are under Design.
+				}
+			);
+			if ( ! $rows ) {
+				continue;
+			}
+			echo '<section class="ppd-a-group"><div class="ppd-a-group-copy"><h2>' . esc_html( $g[0] ) . '</h2><p>' . esc_html( $g[1] ) . '</p></div><div class="ppd-a-card ppd-a-rowlist">';
+			foreach ( $rows as $key => $row ) {
+				echo '<a class="ppd-a-setrow" href="' . esc_url( self::section_url( $key ) ) . '"><span class="ppd-a-setrow-ic">';
+				PPClassifieds_Admin_UI::e_icon( $row['icon'] );
+				echo '</span><span class="ppd-a-setrow-copy"><strong>' . esc_html( $row['title'] ) . '</strong><span>' . esc_html( $row['desc'] ) . '</span></span>';
+				PPClassifieds_Admin_UI::e_icon( 'chev', 18 );
+				echo '</a>';
+			}
+			echo '</div></section>';
+		}
+		PPClassifieds_Admin_UI::close();
+	}
+
+	/**
+	 * Hidden copies of every setting this panel does not show, so saving one panel
+	 * never switches off a setting that lives on another.
+	 *
+	 * @param array<int, string> $shown
+	 */
+	private static function hidden_rest( array $shown ): void {
+		foreach ( self::get() as $key => $value ) {
+			if ( in_array( $key, $shown, true ) ) {
+				continue;
+			}
+			if ( is_bool( $value ) ) {
+				$value = $value ? '1' : '';
+			}
+			printf( '<input type="hidden" name="%1$s[%2$s]" value="%3$s">', esc_attr( self::OPTION ), esc_attr( $key ), esc_attr( (string) $value ) );
+		}
+	}
+
+	/** A setting row with a switch on the right (the theme's settings rows). */
+	private static function switch_row( string $key, string $label, bool $on, string $text, string $help = '' ): void {
+		printf(
+			'<div class="ppd-a-srow"><div class="ppd-a-srow-copy"><strong>%1$s</strong><span>%5$s</span>%6$s</div><label class="ppd-a-switch ppd-a-switch--only"><input type="checkbox" name="%2$s[%3$s]" value="1" %4$s><span class="ppd-a-switch-ui" aria-hidden="true"></span><span class="screen-reader-text">%1$s</span></label></div>',
+			esc_html( $label ),
+			esc_attr( self::OPTION ),
+			esc_attr( $key ),
+			checked( $on, true, false ),
+			esc_html( $text ),
+			'' !== $help ? '<span class="ppd-a-srow-help">' . esc_html( $help ) . '</span>' : ''
+		);
+	}
+
+	/** Start a stacked row (title and help above its control). */
+	private static function stack_row( string $label, string $help = '', string $for = '' ): void {
+		echo '<div class="ppd-a-srow ppd-a-srow--stack"><div class="ppd-a-srow-copy"><strong>' . ( '' !== $for ? '<label for="' . esc_attr( $for ) . '">' . esc_html( $label ) . '</label>' : esc_html( $label ) ) . '</strong>' . ( '' !== $help ? '<span>' . esc_html( $help ) . '</span>' : '' ) . '</div><div class="ppd-a-srow-ctl">';
+	}
+
+	/**
+	 * Plugin & updates. Updates come from WordPress.org through WordPress's own
+	 * updater; nothing here downloads code itself (wordpress.org guideline 8).
+	 */
+	private function render_updates(): void {
+		$file    = plugin_basename( PPCLASSIFIEDS_FILE );
+		$t       = get_site_transient( 'update_plugins' );
+		$new     = ( is_object( $t ) && isset( $t->response[ $file ]->new_version ) ) ? (string) $t->response[ $file ]->new_version : '';
+		$checked = is_object( $t ) && ! empty( $t->last_checked ) ? (int) $t->last_checked : 0;
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
+		$just = isset( $_GET['checked'] );
+
+		echo '<div class="ppd-a-upd"><div class="ppd-a-upd-row"><span class="ppd-a-setrow-ic">';
+		PPClassifieds_Admin_UI::e_icon( 'box' );
+		/* translators: %s: version number */
+		echo '</span><span class="ppd-a-setrow-copy"><strong>' . esc_html( sprintf( __( 'Version %s', 'premiumpress-classifieds' ), PPCLASSIFIEDS_VERSION ) ) . '</strong><span>';
+		if ( '' !== $new ) {
+			/* translators: %s: version number */
+			echo esc_html( sprintf( __( 'Version %s is available.', 'premiumpress-classifieds' ), $new ) );
 		} else {
-			$this->render_general();
+			echo esc_html__( 'You have the latest version.', 'premiumpress-classifieds' );
+		}
+		if ( $checked ) {
+			/* translators: %s: time span, e.g. 5 minutes */
+			echo ' ' . esc_html( $just ? __( 'Checked just now.', 'premiumpress-classifieds' ) : sprintf( __( 'Last checked %s ago.', 'premiumpress-classifieds' ), human_time_diff( $checked ) ) );
+		}
+		echo '</span></span>';
+		echo wp_kses_post( PPClassifieds_Admin_UI::pill( '' !== $new ? __( 'Update available', 'premiumpress-classifieds' ) : __( 'Up to date', 'premiumpress-classifieds' ), '' !== $new ? 'orange' : 'green' ) );
+		echo '</div><div class="ppd-a-upd-actions">';
+		if ( '' !== $new && current_user_can( 'update_plugins' ) ) {
+			echo '<a class="ppd-a-btn ppd-a-btn--primary" href="' . esc_url( wp_nonce_url( self_admin_url( 'update.php?action=upgrade-plugin&plugin=' . rawurlencode( $file ) ), 'upgrade-plugin_' . $file ) ) . '">';
+			PPClassifieds_Admin_UI::e_icon( 'download', 16 );
+			echo ' ' . esc_html__( 'Update now', 'premiumpress-classifieds' ) . '</a>';
+		}
+		if ( current_user_can( 'update_plugins' ) ) {
+			echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="' . esc_attr( PPClassifieds_Admin_UI::A_CHECK ) . '">';
+			wp_nonce_field( PPClassifieds_Admin_UI::A_CHECK );
+			echo '<button type="submit" class="ppd-a-btn">';
+			PPClassifieds_Admin_UI::e_icon( 'refresh', 16 );
+			echo ' ' . esc_html__( 'Check for updates', 'premiumpress-classifieds' ) . '</button></form>';
+		}
+		echo '<a class="ppd-a-btn" href="https://wordpress.org/plugins/premiumpress-classifieds/#developers" target="_blank" rel="noopener">' . esc_html__( 'What\'s new', 'premiumpress-classifieds' ) . '</a>';
+		echo '</div>';
+
+		// Automatic updates are WordPress's own switch, on the Plugins screen.
+		if ( current_user_can( 'update_plugins' ) ) {
+			echo '<div class="ppd-a-upd-row ppd-a-upd-auto"><span class="ppd-a-setrow-ic">';
+			PPClassifieds_Admin_UI::e_icon( 'refresh' );
+			echo '</span><span class="ppd-a-setrow-copy"><strong>' . esc_html__( 'Automatic updates', 'premiumpress-classifieds' ) . '</strong><span>' . esc_html__( 'WordPress can install new versions of this plugin for you. Turn it on or off next to the plugin on the Plugins screen.', 'premiumpress-classifieds' ) . '</span></span>';
+			echo '<a class="ppd-a-btn" href="' . esc_url( self_admin_url( 'plugins.php?plugin_status=all#' . sanitize_title( 'premiumpress-classifieds' ) ) ) . '">' . esc_html__( 'Open Plugins', 'premiumpress-classifieds' ) . '</a></div>';
 		}
 		echo '</div>';
 	}
 
-	private function render_general(): void {
-		$this->render_site_type();
-
+	/**
+	 * One settings page: the topic on the left, its rows in a card on the right,
+	 * and the Cancel / Save bar along the bottom.
+	 *
+	 * @param array<string, mixed> $meta
+	 */
+	private function render_section( string $section, array $meta ): void {
+		$copy = '<div class="ppd-a-sect-copy"><h2>' . esc_html( (string) $meta['title'] ) . '</h2><p>' . esc_html( (string) $meta['desc'] ) . '</p></div>';
+		if ( 'updates' === $section ) {
+			echo '<div class="ppd-a-sect">' . wp_kses_post( $copy ) . '<div class="ppd-a-card ppd-a-sect-card ppd-a-pad">';
+			$this->render_updates();
+			echo '</div></div>';
+			return;
+		}
 		$s = self::get();
-		echo '<h2>' . esc_html__( 'Options', 'premiumpress-classifieds' ) . '</h2>';
-		echo '<form method="post" action="options.php">';
-		settings_fields( self::PAGE );
-		echo '<table class="form-table" role="presentation"><tbody>';
+		if ( 'listings' === $section && count( PPClassifieds_Profiles::enabled() ) > 1 ) {
+			// Its own form (it posts elsewhere), above the settings form.
+			echo '<div class="ppd-a-sect"><div class="ppd-a-sect-copy"></div><div class="ppd-a-card ppd-a-sect-card ppd-a-pad">';
+			$this->render_site_type();
+			echo '</div></div>';
+		}
+		echo '<form method="post" action="options.php" class="ppd-a-sect">';
+		settings_fields( self::PAGE ); // Its referer field brings the save back to this page.
+		echo wp_kses_post( $copy ) . '<div class="ppd-a-card ppd-a-sect-card">';
 
-		printf(
-			'<tr><th scope="row">%1$s</th><td><label><input type="checkbox" name="%2$s[moderate]" value="1" %3$s> %4$s</label></td></tr>',
-			esc_html__( 'Moderation', 'premiumpress-classifieds' ),
-			esc_attr( self::OPTION ),
-			checked( $s['moderate'], true, false ),
-			esc_html__( 'Hold items submitted from the front end for approval before they go live', 'premiumpress-classifieds' )
-		);
-
-		printf(
-			'<tr><th scope="row"><label for="ppd-duration">%1$s</label></th><td><input type="number" id="ppd-duration" name="%2$s[duration]" value="%3$d" min="0" max="3650" class="small-text"> %4$s<p class="description">%5$s</p></td></tr>',
-			esc_html__( 'Listing duration', 'premiumpress-classifieds' ),
-			esc_attr( self::OPTION ),
-			(int) $s['duration'],
-			esc_html__( 'days', 'premiumpress-classifieds' ),
-			esc_html__( '0 = never expires. Owners get a reminder a week before, and can renew from their page.', 'premiumpress-classifieds' )
-		);
-
-		printf(
-			'<tr><th scope="row">%1$s</th><td><label><input type="checkbox" name="%2$s[emails]" value="1" %3$s> %4$s</label></td></tr>',
-			esc_html__( 'Email notifications', 'premiumpress-classifieds' ),
-			esc_attr( self::OPTION ),
-			checked( $s['emails'], true, false ),
-			esc_html__( 'Email the admin about new submissions, and owners when theirs is approved, rejected or about to expire', 'premiumpress-classifieds' )
-		);
-
-		echo '<tr><th scope="row"><label for="ppd-terms">' . esc_html__( 'Terms page', 'premiumpress-classifieds' ) . '</label></th><td>';
-		wp_dropdown_pages(
-			array(
-				'name'              => self::OPTION . '[terms_page]', // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
-				'id'                => 'ppd-terms',
-				'selected'          => (int) $s['terms_page'],
-				'show_option_none'  => esc_html__( '— None —', 'premiumpress-classifieds' ),
-				'option_none_value' => '0',
-			)
-		);
-		echo '<p class="description">' . esc_html__( 'When set, people must agree to this page before submitting.', 'premiumpress-classifieds' ) . '</p></td></tr>';
-
-		if ( PPClassifieds_Profiles::has_section( 'location' ) ) {
-			printf(
-				'<tr><th scope="row">%1$s</th><td><label><input type="checkbox" name="%2$s[maps]" value="1" %3$s> %4$s</label><p class="description">%5$s</p></td></tr>',
-				esc_html__( 'Maps', 'premiumpress-classifieds' ),
-				esc_attr( self::OPTION ),
-				checked( $s['maps'], true, false ),
-				esc_html__( 'Show maps', 'premiumpress-classifieds' ),
-				esc_html__( 'Map images are loaded from OpenStreetMap\'s servers, which see the visitor\'s IP address. Off by default.', 'premiumpress-classifieds' )
+		if ( 'listings' === $section ) {
+			self::hidden_rest( array( 'moderate', 'duration', 'terms_page' ) );
+			if ( count( PPClassifieds_Profiles::enabled() ) < 2 ) {
+				$p = PPClassifieds_Profiles::current();
+				self::stack_row( __( 'Site type', 'premiumpress-classifieds' ), (string) $p['description'] );
+				echo '<span class="ppd-a-pill ppd-a-pill--blue">' . esc_html( (string) $p['label'] ) . '</span></div></div>';
+			}
+			self::switch_row( 'moderate', sprintf( /* translators: %s: plural item name, e.g. listings, jobs */ __( 'Approve new %s', 'premiumpress-classifieds' ), PPClassifieds_Profiles::many() ), $s['moderate'], __( 'Hold items submitted from the front end for approval before they go live.', 'premiumpress-classifieds' ) );
+			self::stack_row( sprintf( /* translators: %s: singular item name, capitalised, e.g. Listing */ __( '%s duration', 'premiumpress-classifieds' ), PPClassifieds_Profiles::one( true ) ), __( '0 = never expires. Owners get a reminder a week before, and can renew from their page.', 'premiumpress-classifieds' ), 'ppd-duration' );
+			printf( '<span class="ppd-a-inline"><input type="number" id="ppd-duration" class="ppd-a-input ppd-a-input--num" name="%1$s[duration]" value="%2$d" min="0" max="3650"> %3$s</span></div></div>', esc_attr( self::OPTION ), (int) $s['duration'], esc_html__( 'days', 'premiumpress-classifieds' ) );
+			self::stack_row( __( 'Terms page', 'premiumpress-classifieds' ), __( 'When set, people must agree to this page before submitting.', 'premiumpress-classifieds' ), 'ppd-terms' );
+			wp_dropdown_pages(
+				array(
+					'name'              => self::OPTION . '[terms_page]', // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+					'id'                => 'ppd-terms',
+					'class'             => 'ppd-a-input ppd-a-input--wide', // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+					'selected'          => (int) $s['terms_page'],
+					'show_option_none'  => esc_html__( '— None —', 'premiumpress-classifieds' ),
+					'option_none_value' => '0',
+				)
 			);
+			echo '</div></div>';
+		} elseif ( 'email' === $section ) {
+			self::hidden_rest( array( 'emails' ) );
+			self::switch_row( 'emails', __( 'Email notifications', 'premiumpress-classifieds' ), $s['emails'], __( 'Email the admin about new submissions, and owners when theirs is approved, rejected or about to expire.', 'premiumpress-classifieds' ) );
+		} elseif ( 'maps' === $section ) {
+			self::hidden_rest( array( 'maps', 'geocode', 'units' ) );
+			self::switch_row( 'maps', __( 'Maps', 'premiumpress-classifieds' ), $s['maps'], sprintf( /* translators: %s: singular item name, e.g. listing, job */ __( 'Show OpenStreetMap maps on %s and search pages.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::one() ), __( 'Map images are loaded from OpenStreetMap\'s servers, which see the visitor\'s IP address. Off by default.', 'premiumpress-classifieds' ) );
+			self::switch_row( 'geocode', __( 'Address lookup', 'premiumpress-classifieds' ), $s['geocode'], __( 'Find map positions from an address automatically.', 'premiumpress-classifieds' ), __( 'Sends the address to OpenStreetMap\'s Nominatim service. Off by default; without it, enter the position yourself.', 'premiumpress-classifieds' ) );
+			self::stack_row( __( 'Distances in', 'premiumpress-classifieds' ), __( 'Used for "near me" searches and the distance on each result.', 'premiumpress-classifieds' ), 'ppd-units' );
 			printf(
-				'<tr><th scope="row">%1$s</th><td><label><input type="checkbox" name="%2$s[geocode]" value="1" %3$s> %4$s</label><p class="description">%5$s</p></td></tr>',
-				esc_html__( 'Address lookup', 'premiumpress-classifieds' ),
-				esc_attr( self::OPTION ),
-				checked( $s['geocode'], true, false ),
-				esc_html__( 'Find map coordinates from an address automatically', 'premiumpress-classifieds' ),
-				esc_html__( 'Sends the address to OpenStreetMap\'s Nominatim service. Off by default; without it, enter coordinates yourself.', 'premiumpress-classifieds' )
-			);
-			printf(
-				'<tr><th scope="row"><label for="ppd-units">%1$s</label></th><td><select id="ppd-units" name="%2$s[units]"><option value="mi" %3$s>%4$s</option><option value="km" %5$s>%6$s</option></select></td></tr>',
-				esc_html__( 'Distances in', 'premiumpress-classifieds' ),
+				'<select id="ppd-units" class="ppd-a-input ppd-a-input--wide" name="%1$s[units]"><option value="mi" %2$s>%3$s</option><option value="km" %4$s>%5$s</option></select></div></div>',
 				esc_attr( self::OPTION ),
 				selected( $s['units'], 'mi', false ),
 				esc_html__( 'Miles', 'premiumpress-classifieds' ),
 				selected( $s['units'], 'km', false ),
 				esc_html__( 'Kilometres', 'premiumpress-classifieds' )
 			);
-		} else {
-			// Keep the saved values when the fields aren't shown.
-			printf( '<input type="hidden" name="%1$s[geocode]" value="%2$s"><input type="hidden" name="%1$s[maps]" value="%4$s"><input type="hidden" name="%1$s[units]" value="%3$s">', esc_attr( self::OPTION ), $s['geocode'] ? '1' : '', esc_attr( $s['units'] ), $s['maps'] ? '1' : '' );
 		}
 
-		echo '</tbody></table>';
-		submit_button();
-		echo '</form>';
-
-		$this->render_pages();
-		$this->render_sample();
+		echo '</div><div class="ppd-a-savebar"><a class="ppd-a-btn" href="' . esc_url( self::base_url() ) . '">' . esc_html__( 'Cancel', 'premiumpress-classifieds' ) . '</a><button type="submit" class="ppd-a-btn ppd-a-btn--primary">' . esc_html__( 'Save changes', 'premiumpress-classifieds' ) . '</button></div></form>';
 	}
 
 	/** Add or remove the sample items; re-run setup. */
-	private function render_sample(): void {
-		echo '<h2>' . esc_html__( 'Sample content', 'premiumpress-classifieds' ) . '</h2>';
-		$has = PPClassifieds_Sample::has_sample();
-		echo '<p>' . ( $has ? esc_html__( 'Sample items are installed. Remove them once you have your own.', 'premiumpress-classifieds' ) : esc_html__( 'Add a few example items with map positions and details.', 'premiumpress-classifieds' ) ) . '</p>';
-		if ( $has || PPClassifieds_Sample::items() ) {
-			echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
-			wp_nonce_field( self::SAMPLE_ACTION );
-			echo '<input type="hidden" name="action" value="' . esc_attr( self::SAMPLE_ACTION ) . '"><input type="hidden" name="do" value="' . ( $has ? 'remove' : 'add' ) . '">';
-			submit_button( $has ? __( 'Remove sample content', 'premiumpress-classifieds' ) : __( 'Add sample content', 'premiumpress-classifieds' ), $has ? 'delete' : 'secondary', 'submit', false );
-			echo '</form>';
-		}
-		echo '<p><a href="' . esc_url( PPClassifieds_Wizard::url() ) . '">' . esc_html__( 'Run the setup again', 'premiumpress-classifieds' ) . '</a></p>';
-	}
-
 	public function sample_action(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			wp_die( esc_html__( 'You are not allowed to do that.', 'premiumpress-classifieds' ) );
@@ -293,31 +466,112 @@ final class PPClassifieds_Settings {
 		} else {
 			PPClassifieds_Sample::import();
 		}
-		wp_safe_redirect( self::base_url() );
+		wp_safe_redirect( self::section_url( 'pages' ) );
 		exit;
 	}
 
-	/** The plugin's pages, with a button to recreate any that are missing. */
-	private function render_pages(): void {
-		echo '<h2>' . esc_html__( 'Pages', 'premiumpress-classifieds' ) . '</h2><table class="widefat striped ppd-pages"><tbody>';
+	/**
+	 * The Directory pages screen (shown under Design): each page the plugin made,
+	 * what visitors do there, whether it is live, and the sample listings.
+	 */
+	public static function render_pages_screen(): void {
+		$p     = PPClassifieds_Profiles::current();
+		$many  = mb_strtolower( (string) $p['plural'] );
+		$one   = mb_strtolower( (string) $p['singular'] );
+		$front = 'page' === get_option( 'show_on_front' ) ? (int) get_option( 'page_on_front' ) : 0;
+		$what  = array(
+			/* translators: %s: plural item name, lowercase */
+			'directory' => array( 'search', sprintf( __( 'Visitors search and browse all your %s here.', 'premiumpress-classifieds' ), $many ) ),
+			/* translators: %s: singular item name, lowercase */
+			'submit'    => array( 'plus', sprintf( __( 'People fill in a short form here to add their own %s.', 'premiumpress-classifieds' ), $one ) ),
+			/* translators: %s: plural item name, lowercase */
+			'account'   => array( 'person', sprintf( __( 'Members see, change and renew their own %s here.', 'premiumpress-classifieds' ), $many ) ),
+		);
+
+		// Pages.
+		echo '<section class="ppd-a-sect"><div class="ppd-a-sect-copy"><h2>' . esc_html( sprintf( /* translators: %s: what the site is, e.g. directory, job board */ __( 'Your %s pages', 'premiumpress-classifieds' ), PPClassifieds_Profiles::noun() ) ) . '</h2>';
+		echo '<p>' . esc_html( sprintf( /* translators: %s: what the site is, e.g. directory, job board */ __( 'When you installed the plugin it made these three pages and added them to your site menu. Each one shows part of your %s.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::noun() ) ) . '</p>';
+		echo '<p>' . esc_html( sprintf( /* translators: %s: what the site is, e.g. directory, job board */ __( 'You can rename them or add your own text, like any page. Just keep the %s box that is on each one.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::noun() ) ) . '</p></div>';
+		echo '<div class="ppd-a-card ppd-pg-list">';
 		$missing = false;
 		foreach ( PPClassifieds_Pages::defs() as $key => $def ) {
-			$id = PPClassifieds_Pages::id( $key );
+			$id      = PPClassifieds_Pages::id( $key );
 			$missing = $missing || ! $id;
-			printf(
-				'<tr><th scope="row">%1$s</th><td>%2$s</td></tr>',
-				esc_html( $def['title'] ),
-				$id ? '<a href="' . esc_url( (string) get_permalink( $id ) ) . '">' . esc_html( (string) get_permalink( $id ) ) . '</a> &middot; <a href="' . esc_url( (string) get_edit_post_link( $id ) ) . '">' . esc_html__( 'Edit', 'premiumpress-classifieds' ) . '</a>' : '<em>' . esc_html__( 'Missing', 'premiumpress-classifieds' ) . '</em>'
-			);
+			echo '<div class="ppd-pg"><span class="ppd-pg-ic">';
+			PPClassifieds_Admin_UI::e_icon( $what[ $key ][0] ?? 'file', 20 );
+			echo '</span><span class="ppd-pg-copy"><strong>' . esc_html( $id ? get_the_title( $id ) : $def['title'] );
+			if ( $id ) {
+				echo ' ' . PPClassifieds_Admin_UI::pill( __( 'Live', 'premiumpress-classifieds' ), 'green' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in pill().
+				if ( $id === $front ) {
+					echo ' ' . PPClassifieds_Admin_UI::pill( __( 'Your homepage', 'premiumpress-classifieds' ), 'blue' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in pill().
+				}
+			} else {
+				echo ' ' . PPClassifieds_Admin_UI::pill( __( 'Missing', 'premiumpress-classifieds' ), 'orange' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in pill().
+			}
+			echo '</strong><span>' . esc_html( $what[ $key ][1] ?? '' ) . '</span>';
+			if ( $id ) {
+				echo '<small>' . esc_html( (string) preg_replace( '#^https?://#', '', (string) get_permalink( $id ) ) ) . '</small>';
+			} else {
+				echo '<small>' . esc_html__( 'This page was deleted or unpublished, so visitors can\'t reach it.', 'premiumpress-classifieds' ) . '</small>';
+			}
+			echo '</span><span class="ppd-pg-actions">';
+			if ( $id ) {
+				echo '<a class="ppd-a-btn" href="' . esc_url( (string) get_permalink( $id ) ) . '" target="_blank" rel="noopener">' . esc_html__( 'View', 'premiumpress-classifieds' ) . '</a>';
+				echo '<a class="ppd-a-btn" href="' . esc_url( (string) get_edit_post_link( $id ) ) . '">' . esc_html__( 'Edit', 'premiumpress-classifieds' ) . '</a>';
+			} else {
+				echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="' . esc_attr( self::PAGES_ACTION ) . '">';
+				wp_nonce_field( self::PAGES_ACTION );
+				echo '<button type="submit" class="ppd-a-btn ppd-a-btn--primary">' . esc_html__( 'Create it again', 'premiumpress-classifieds' ) . '</button></form>';
+			}
+			echo '</span></div>';
 		}
-		echo '</tbody></table>';
-		if ( $missing ) {
-			echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
-			wp_nonce_field( self::PAGES_ACTION );
-			echo '<input type="hidden" name="action" value="' . esc_attr( self::PAGES_ACTION ) . '">';
-			submit_button( __( 'Create missing pages', 'premiumpress-classifieds' ), 'secondary' );
-			echo '</form>';
+		echo '</div></section>';
+
+		// Sample listings.
+		$samples = get_posts(
+			array(
+				'post_type'      => PPClassifieds_Post_Types::TYPE,
+				'post_status'    => 'any',
+				'posts_per_page' => 50,
+				'meta_key'       => PPClassifieds_Sample::FLAG, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- admin only, small.
+				'orderby'        => 'title',
+				'order'          => 'ASC',
+			)
+		);
+		$n = count( $samples );
+		echo '<section class="ppd-a-sect ppd-pg-gap"><div class="ppd-a-sect-copy"><h2>' . esc_html( sprintf( /* translators: %s: plural item name, e.g. listings, jobs */ __( 'Sample %s', 'premiumpress-classifieds' ), PPClassifieds_Profiles::many() ) ) . '</h2>';
+		echo '<p>' . esc_html( (string) ( PPClassifieds_Profiles::current()['sample_note'] ?? '' ) ) . '</p></div>';
+		echo '<div class="ppd-a-card ppd-a-pad ppd-pg-sample">';
+		if ( $n ) {
+			/* translators: %d: number of sample listings */
+			echo '<strong class="ppd-pg-count">' . esc_html( sprintf( /* translators: 1: number, 2: item name, lowercase (singular or plural to match) */ _n( '%1$d sample %2$s is on your site', '%1$d sample %2$s are on your site', $n, 'premiumpress-classifieds' ), $n, ( 1 === $n ? PPClassifieds_Profiles::one() : PPClassifieds_Profiles::many() ) ) ) . '</strong>';
+			echo '<ul class="ppd-pg-names">';
+			foreach ( $samples as $sp ) {
+				echo '<li>' . esc_html( get_the_title( $sp ) ) . '</li>';
+			}
+			echo '</ul><p class="ppd-a-muted">' . esc_html( sprintf( /* translators: 1: plural item name, e.g. listings, jobs */ __( 'Remove them once your own %1$s are in. Only the samples are removed: your own %1$s, categories and pages are never touched.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::many() ) ) . '</p>';
+			echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="' . esc_attr( self::SAMPLE_ACTION ) . '"><input type="hidden" name="do" value="remove">';
+			wp_nonce_field( self::SAMPLE_ACTION );
+			/* translators: %d: number of sample listings */
+			echo '<button type="submit" class="ppd-a-btn ppd-a-btn--danger" data-ppd-confirm-submit="' . esc_attr( sprintf( /* translators: 1: number, 2: item name, lowercase (singular or plural to match), 3: plural item name, lowercase */ _n( 'Remove %1$d sample %2$s? Your own %3$s are not affected.', 'Remove all %1$d sample %2$s? Your own %3$s are not affected.', $n, 'premiumpress-classifieds' ), $n, ( 1 === $n ? PPClassifieds_Profiles::one() : PPClassifieds_Profiles::many() ), PPClassifieds_Profiles::many() ) ) . '">' . esc_html( sprintf( /* translators: 1: number, 2: item name, lowercase (singular or plural to match) */ _n( 'Remove the %1$d sample %2$s', 'Remove the %1$d sample %2$s', $n, 'premiumpress-classifieds' ), $n, ( 1 === $n ? PPClassifieds_Profiles::one() : PPClassifieds_Profiles::many() ) ) ) . '</button></form>';
+		} else {
+			echo '<strong class="ppd-pg-count">' . esc_html( sprintf( /* translators: %s: plural item name, e.g. listings, jobs */ __( 'No sample %s are on your site', 'premiumpress-classifieds' ), PPClassifieds_Profiles::many() ) ) . '</strong>';
+			$items = count( PPClassifieds_Sample::items() );
+			if ( $items ) {
+				/* translators: %d: number of sample listings */
+				echo '<p class="ppd-a-muted">' . esc_html( sprintf( __( 'Want to see how it looks? Add %d examples. They are marked as samples, so you can remove them in one go later.', 'premiumpress-classifieds' ), $items ) ) . '</p>';
+				echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="' . esc_attr( self::SAMPLE_ACTION ) . '"><input type="hidden" name="do" value="add">';
+				wp_nonce_field( self::SAMPLE_ACTION );
+				/* translators: %d: number of sample listings */
+				echo '<button type="submit" class="ppd-a-btn ppd-a-btn--primary">' . esc_html( sprintf( /* translators: 1: number, 2: plural item name, e.g. listings */ __( 'Add %1$d sample %2$s', 'premiumpress-classifieds' ), $items, PPClassifieds_Profiles::many() ) ) . '</button></form>';
+			}
 		}
+		echo '</div></section>';
+
+		// Start again.
+		echo '<section class="ppd-a-sect ppd-pg-gap"><div class="ppd-a-sect-copy"><h2>' . esc_html__( 'Start again', 'premiumpress-classifieds' ) . '</h2></div>';
+		echo '<div class="ppd-a-card ppd-a-pad ppd-pg-again"><span><strong>' . esc_html__( 'Run the setup wizard again', 'premiumpress-classifieds' ) . '</strong><span class="ppd-a-muted">' . esc_html( sprintf( /* translators: 1: what the site is, e.g. directory, job board, 2: plural item name, e.g. listings, jobs */ __( 'Change what your %1$s is about, the town, the homepage or the design. Your %2$s stay as they are.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::noun(), PPClassifieds_Profiles::many() ) ) . '</span></span>';
+		echo '<a class="ppd-a-btn" href="' . esc_url( PPClassifieds_Wizard::url() ) . '">' . esc_html__( 'Open the setup wizard', 'premiumpress-classifieds' ) . '</a></div></section>';
 	}
 
 	public function create_pages(): void {
@@ -326,7 +580,7 @@ final class PPClassifieds_Settings {
 		}
 		check_admin_referer( self::PAGES_ACTION );
 		PPClassifieds_Pages::ensure();
-		wp_safe_redirect( self::base_url() );
+		wp_safe_redirect( self::section_url( 'pages' ) );
 		exit;
 	}
 
@@ -336,7 +590,7 @@ final class PPClassifieds_Settings {
 		$current = PPClassifieds_Profiles::current();
 		$all     = PPClassifieds_Profiles::all();
 
-		echo '<h2>' . esc_html__( 'Site type', 'premiumpress-classifieds' ) . '</h2>';
+		echo '<h2 class="ppd-a-h2">' . esc_html__( 'Site type', 'premiumpress-classifieds' ) . '</h2>';
 		if ( count( $enabled ) < 2 ) {
 			echo '<p><strong>' . esc_html( (string) $current['label'] ) . '</strong> &mdash; ' . esc_html( (string) $current['description'] ) . '</p>';
 			return;
@@ -366,68 +620,41 @@ final class PPClassifieds_Settings {
 	private function render_upgrade(): void {
 		$p     = PPClassifieds_Profiles::current();
 		$theme = (string) $p['theme_name'];
-		$many  = mb_strtolower( (string) $p['plural'] );
+		$url   = PPClassifieds_Profiles::theme_url();
+		$yes   = '<span class="ppd-up-yes" role="img" aria-label="' . esc_attr__( 'Included', 'premiumpress-classifieds' ) . '">&#10003;</span>';
+		$no    = '<span class="ppd-up-no" role="img" aria-label="' . esc_attr__( 'Not included', 'premiumpress-classifieds' ) . '">&ndash;</span>';
 
-		$rows = array(
-			/* translators: %s: plural item name, e.g. Listings */
-			array( sprintf( __( '%s, categories, tags and locations', 'premiumpress-classifieds' ), (string) $p['plural'] ), true, true ),
-			array( __( 'Search by keyword, category, location and distance', 'premiumpress-classifieds' ), true, true ),
-			array( __( 'OpenStreetMap map', 'premiumpress-classifieds' ), true, true ),
-			array( __( 'Front-end submission with moderation', 'premiumpress-classifieds' ), true, true ),
-			array( __( 'Reviews and favourites', 'premiumpress-classifieds' ), true, true ),
-			array( __( 'Ready-made homepage designs', 'premiumpress-classifieds' ), false, true ),
-			/* translators: %s: plural item name, lowercase */
-			array( sprintf( __( 'Paid and featured %s, with packages', 'premiumpress-classifieds' ), $many ), false, true ),
-			array( __( 'Payment gateways', 'premiumpress-classifieds' ), false, true ),
-			array( __( 'Unlimited custom fields', 'premiumpress-classifieds' ), false, true ),
-			array( __( 'Country › City › Area locations', 'premiumpress-classifieds' ), false, true ),
-			array( __( 'Search filters, saved searches and alerts', 'premiumpress-classifieds' ), false, true ),
-			array( __( 'Google Maps and Mapbox', 'premiumpress-classifieds' ), false, true ),
-			array( __( 'Member messaging and dashboard', 'premiumpress-classifieds' ), false, true ),
-			array( __( 'AI site generator', 'premiumpress-classifieds' ), false, true ),
-		);
-		// A site type can list its own comparison (label, in this plugin, in the theme).
-		if ( ! empty( $p['upgrade_rows'] ) ) {
-			$rows = (array) $p['upgrade_rows'];
-		}
-		$shared = PPClassifieds_Engage::reviews_on()
-			/* translators: %s: plural item name, lowercase */
-			? __( '%s, reviews and favourites', 'premiumpress-classifieds' )
-			/* translators: %s: plural item name, lowercase */
-			: __( '%s and favourites', 'premiumpress-classifieds' );
-		$shared = sprintf( $shared, $many );
+		// icon, title, description, in this plugin: each plugin lists its own theme's extras.
+		$rows = (array) ( $p['upgrade_rows'] ?? array() );
 
-		$yes = '<span class="ppd-yes" aria-label="' . esc_attr__( 'Included', 'premiumpress-classifieds' ) . '">&#10003;</span>';
-		$no  = '<span class="ppd-no" aria-label="' . esc_attr__( 'Not included', 'premiumpress-classifieds' ) . '">&ndash;</span>';
-
-		echo '<div class="ppd-upgrade">';
+		echo '<div class="ppd-up">';
+		echo '<header class="ppd-up-hero">';
+		/* translators: %s: theme name, e.g. Directory theme (shown highlighted) */
+		$title = sprintf( esc_html__( 'See what the %s adds', 'premiumpress-classifieds' ), '<span>' . esc_html( $theme ) . '</span>' );
+		echo '<h2>' . wp_kses( $title, array( 'span' => array() ) ) . '</h2>';
+		echo '<p>' . esc_html( (string) ( $p['upgrade_lead'] ?? '' ) ) . '</p>';
 		/* translators: %s: theme name, e.g. Directory theme */
-		echo '<h2>' . esc_html( sprintf( __( 'Ready for more? Switch to the PremiumPress %s', 'premiumpress-classifieds' ), $theme ) ) . '</h2>';
-		/* translators: %s: plural item name, lowercase */
-		echo '<p class="ppd-lead">' . esc_html( sprintf( __( 'The theme uses the same %s as this plugin. Activate it and everything is already there, with nothing to import.', 'premiumpress-classifieds' ), $shared ) ) . '</p>';
+		echo '<a class="ppd-a-btn ppd-a-btn--primary ppd-up-btn" href="' . esc_url( $url ) . '" target="_blank" rel="noopener">' . esc_html( sprintf( __( 'Upgrade to the %s', 'premiumpress-classifieds' ), $theme ) ) . ' ';
+		PPClassifieds_Admin_UI::e_icon( 'arrow', 16 );
+		echo '</a></header>';
 
-		echo '<table class="widefat striped ppd-compare"><thead><tr><th>' . esc_html__( 'Feature', 'premiumpress-classifieds' ) . '</th><th>' . esc_html__( 'This plugin', 'premiumpress-classifieds' ) . '</th><th>' . esc_html( $theme ) . '</th></tr></thead><tbody>';
-		foreach ( $rows as $row ) {
-			printf( '<tr><td>%1$s</td><td>%2$s</td><td>%3$s</td></tr>', esc_html( $row[0] ), $row[1] ? $yes : $no, $row[2] ? $yes : $no ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- fixed markup built above.
+		echo '<div class="ppd-a-card ppd-up-table"><table><thead><tr><th scope="col">' . esc_html__( 'Feature', 'premiumpress-classifieds' ) . '</th><th scope="col">' . esc_html__( 'This plugin', 'premiumpress-classifieds' ) . '</th><th scope="col" class="ppd-up-pro">' . esc_html( $theme ) . '</th></tr></thead><tbody>';
+		foreach ( $rows as $r ) {
+			echo '<tr><th scope="row"><span class="ppd-up-feat"><span class="ppd-up-ic">';
+			PPClassifieds_Admin_UI::e_icon( $r[0], 20 );
+			echo '</span><span><strong>' . esc_html( $r[1] ) . '</strong><small>' . esc_html( $r[2] ) . '</small></span></span></th>';
+			echo '<td>' . ( $r[3] ? $yes : $no ) . '</td><td class="ppd-up-pro">' . $yes . '</td></tr>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- fixed markup built above.
 		}
-		echo '</tbody></table>';
+		echo '</tbody></table></div>';
 
-		echo '<h3>' . esc_html__( 'How switching works', 'premiumpress-classifieds' ) . '</h3><ol class="ppd-steps">';
-		/* translators: %s: theme name */
-		echo '<li>' . esc_html( sprintf( __( 'Buy and install the %s.', 'premiumpress-classifieds' ), $theme ) ) . '</li>';
-		/* translators: %s: plural item name, lowercase */
-		echo '<li>' . esc_html( sprintf( __( 'Activate it. Your %s appear straight away, with their categories and locations.', 'premiumpress-classifieds' ), $shared ) ) . '</li>';
-		echo '<li>' . esc_html__( 'Deactivate this plugin; the theme now runs your site.', 'premiumpress-classifieds' ) . '</li>';
-		echo '</ol>';
-
-		printf(
-			'<p><a class="button button-primary button-hero" href="%1$s" target="_blank" rel="noopener">%2$s</a> <a class="button button-hero" href="%3$s" target="_blank" rel="noopener">%4$s</a></p>',
-			esc_url( PPClassifieds_Profiles::theme_url() ),
-			/* translators: %s: theme name */
-			esc_html( sprintf( __( 'See the %s', 'premiumpress-classifieds' ), $theme ) ),
-			esc_url( PPClassifieds_Profiles::theme_url( 'demos' ) ),
-			esc_html__( 'Browse the demos', 'premiumpress-classifieds' )
-		);
+		echo '<div class="ppd-up-cta"><span class="ppd-up-ic ppd-up-ic--lg">';
+		PPClassifieds_Admin_UI::e_icon( 'layers', 22 );
+		/* translators: %s: theme name, e.g. Directory theme */
+		echo '</span><span class="ppd-up-cta-copy"><strong>' . esc_html__( 'Ready to unlock more features?', 'premiumpress-classifieds' ) . '</strong><span>' . esc_html( sprintf( (string) ( $p['upgrade_cta'] ?? '%s' ), $theme ) ) . '</span></span>';
+		/* translators: %s: theme name, e.g. Directory theme */
+		echo '<a class="ppd-a-btn ppd-a-btn--primary" href="' . esc_url( $url ) . '" target="_blank" rel="noopener">' . esc_html( sprintf( __( 'Upgrade to %s', 'premiumpress-classifieds' ), $theme ) ) . ' ';
+		PPClassifieds_Admin_UI::e_icon( 'arrow', 16 );
+		echo '</a></div>';
 		echo '</div>';
 	}
 }

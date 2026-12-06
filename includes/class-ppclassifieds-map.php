@@ -101,7 +101,8 @@ final class PPClassifieds_Map {
 	/** Pin picker in the Location box. */
 	public function admin_assets(): void {
 		$screen = get_current_screen();
-		if ( ! $screen || 'post' !== $screen->base || PPClassifieds_Post_Types::TYPE !== $screen->post_type || ! PPClassifieds_Profiles::has_section( 'location' ) || ! self::enabled() ) {
+		$ours = class_exists( 'PPClassifieds_Admin_Editor' ) && PPClassifieds_Admin_Editor::is_editor();
+		if ( ( ! $ours && ( ! $screen || 'post' !== $screen->base || PPClassifieds_Post_Types::TYPE !== $screen->post_type ) ) || ! PPClassifieds_Profiles::has_section( 'location' ) || ! self::enabled() ) {
 			return;
 		}
 		wp_enqueue_style( 'ppclassifieds-leaflet' );

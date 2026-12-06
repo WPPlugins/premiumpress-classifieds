@@ -2,13 +2,21 @@
 	"$schema": "https://schemas.wp.org/trunk/block.json",
 	"apiVersion": 3,
 	"name": "ppclassifieds/my-listings",
-	"title": "My Listings",
+	"title": "My Ads",
 	"category": "widgets",
 	"icon": "id",
-	"description": "A member's own listings with edit, renew and delete, plus their saved favourites.",
-	"keywords": [ "directory", "account", "dashboard", "favourites" ],
+	"description": "A member's own ads with edit, renew, Mark as sold and delete, plus their saved favourites.",
+	"keywords": [
+		"directory",
+		"account",
+		"dashboard",
+		"favourites"
+	],
 	"textdomain": "premiumpress-classifieds",
-	"supports": { "html": false, "multiple": false },
+	"supports": {
+		"html": false,
+		"multiple": false
+	},
 	"editorScript": "file:./index.js",
 	"style": "ppclassifieds-frontend"
 }

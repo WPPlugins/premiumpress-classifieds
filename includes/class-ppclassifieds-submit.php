@@ -18,6 +18,10 @@ defined( 'ABSPATH' ) || exit;
 
 final class PPClassifieds_Submit {
 
+	/** Items a member may have waiting (pending or draft) at once, and new ones per hour. */
+	const MAX_WAITING  = 5;
+	const MAX_PER_HOUR = 10;
+
 	const ACTION     = 'ppclassifieds_submit';
 	const ITEM       = 'ppclassifieds_item';
 	const MAX_IMAGES = 8;
@@ -46,13 +50,66 @@ final class PPClassifieds_Submit {
 		return ( is_user_logged_in() && (int) $post->post_author === get_current_user_id() ) || current_user_can( 'edit_post', $post_id );
 	}
 
+	/**
+	 * The "drag the pin" map under the address on the submit form. Empty when maps are off.
+	 * Returns escaped HTML.
+	 */
+	public static function pin_picker( int $post_id ): string {
+		if ( ! PPClassifieds_Map::enabled() || ! PPClassifieds_Profiles::has_section( 'location' ) ) {
+			return '';
+		}
+		$here  = $post_id ? PPClassifieds_Listing::coords( $post_id ) : null;
+		$start = $here;
+		if ( ! $start ) {
+			// Start the map where the directory's listings are, else show the whole world.
+			$near  = get_posts(
+				array(
+					'post_type'      => PPClassifieds_Post_Types::TYPE,
+					'post_status'    => 'publish',
+					'posts_per_page' => 1,
+					'fields'         => 'ids',
+					'meta_key'       => 'lat', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+				)
+			);
+			$start = $near ? PPClassifieds_Listing::coords( (int) $near[0] ) : null;
+		}
+		wp_enqueue_style( 'ppclassifieds-leaflet' );
+		wp_enqueue_script( 'ppclassifieds-form-map', PPCLASSIFIEDS_URL . 'assets/js/form-map.js', array( 'ppclassifieds-leaflet' ), PPCLASSIFIEDS_VERSION, true );
+		wp_localize_script(
+			'ppclassifieds-form-map',
+			'ppclassifiedsFormMap',
+			array(
+				'tiles' => PPClassifieds_Map::tiles(),
+				'icons' => PPCLASSIFIEDS_URL . 'assets/vendor/leaflet/images/',
+			)
+		);
+		$uid = wp_unique_id( 'ppd-pin-' );
+		return sprintf(
+			'<div class="ppd-form__field ppd-form__field--wide"><span class="ppd-form__label" id="%1$s-l">%2$s</span><div class="ppd-map ppd-form__map" data-ppd-pin data-has="%3$s" data-lat="%4$s" data-lng="%5$s" data-zoom="%6$s" role="application" aria-labelledby="%1$s-l"></div><input type="hidden" name="ppd_pin[lat]" value="%7$s" data-ppd-pin-lat><input type="hidden" name="ppd_pin[lng]" value="%8$s" data-ppd-pin-lng><span class="ppd-form__help">%9$s</span></div>',
+			esc_attr( $uid ),
+			esc_html__( 'Position on the map', 'premiumpress-classifieds' ),
+			$here ? '1' : '0',
+			esc_attr( $start ? (string) $start['lat'] : '20' ),
+			esc_attr( $start ? (string) $start['lng'] : '0' ),
+			esc_attr( $here ? '16' : ( $start ? '11' : '2' ) ),
+			esc_attr( $here ? (string) $here['lat'] : '' ),
+			esc_attr( $here ? (string) $here['lng'] : '' ),
+			esc_html__( 'Click the map or drag the pin to show exactly where you are.', 'premiumpress-classifieds' )
+		);
+	}
+
 	/** Log-in / register prompt that returns to the current page. */
 	private static function sign_in_prompt( string $message ): string {
-		$here  = ( is_ssl() ? 'https://' : 'http://' ) . sanitize_text_field( wp_unslash( $_SERVER['HTTP_HOST'] ?? '' ) ) . esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ) );
+		// Back to this page after signing in, built from the site's own address.
+		$here = is_singular() ? (string) get_permalink( (int) get_queried_object_id() ) : home_url( '/' );
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- which item to reopen.
+		if ( isset( $_GET['edit'] ) ) {
+			$here = add_query_arg( 'edit', absint( $_GET['edit'] ), $here ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		}
 		$html  = '<div class="ppd ppd-signin"><p>' . esc_html( $message ) . '</p><p>';
 		$html .= '<a class="ppd-button wp-element-button" href="' . esc_url( wp_login_url( $here ) ) . '">' . esc_html__( 'Log in', 'premiumpress-classifieds' ) . '</a>';
 		if ( get_option( 'users_can_register' ) ) {
-			$html .= ' <a class="ppd-button ppd-button--ghost" href="' . esc_url( add_query_arg( 'redirect_to', rawurlencode( $here ), wp_registration_url() ) ) . '">' . esc_html__( 'Create an account', 'premiumpress-classifieds' ) . '</a>';
+			$html .= ' <a class="ppd-button ppd-button--ghost" href="' . esc_url( add_query_arg( 'redirect_to', rawurlencode( $here ), wp_registration_url() ) ) . '">' . esc_html__( 'Create a free account', 'premiumpress-classifieds' ) . '</a>';
 		}
 		return $html . '</p></div>';
 	}
@@ -74,11 +131,14 @@ final class PPClassifieds_Submit {
 			/* translators: %s: item name */
 			'renewed'  => array( 'success', sprintf( __( 'The %s has been renewed.', 'premiumpress-classifieds' ), $one ) ),
 			'spam'     => array( 'error', __( 'Sorry, that didn\'t go through. Please wait a moment and try again.', 'premiumpress-classifieds' ) ),
+			/* translators: %s: item name, plural */
+			'toomany'  => array( 'error', sprintf( __( 'You have several %s waiting already. Please wait until they are checked, or try again in an hour.', 'premiumpress-classifieds' ), mb_strtolower( (string) $p['plural'] ) ) ),
 			'denied'   => array( 'error', __( 'You can\'t change that item.', 'premiumpress-classifieds' ) ),
 			'title'    => array( 'error', __( 'Please add a title.', 'premiumpress-classifieds' ) ),
 			'terms'    => array( 'error', __( 'Please agree to the terms to continue.', 'premiumpress-classifieds' ) ),
 			'image'    => array( 'error', __( 'One of the images couldn\'t be used. Images must be JPG, PNG, WebP or GIF and under 5 MB.', 'premiumpress-classifieds' ) ),
 			'failed'   => array( 'error', __( 'Something went wrong. Please try again.', 'premiumpress-classifieds' ) ),
+			'required' => array( 'error', __( 'Please fill in every field marked with *.', 'premiumpress-classifieds' ) ),
 		);
 		/** Niche code adds its own notices (e.g. "Marked as sold"). */
 		$map = (array) apply_filters( 'ppclassifieds_flash_messages', $map, $one );
@@ -94,7 +154,13 @@ final class PPClassifieds_Submit {
 		$p = PPClassifieds_Profiles::current();
 		if ( ! is_user_logged_in() ) {
 			/* translators: %s: item name, e.g. listing */
-			return self::sign_in_prompt( sprintf( __( 'Log in or create a free account to add your %s.', 'premiumpress-classifieds' ), mb_strtolower( (string) $p['singular'] ) ) );
+			return self::sign_in_prompt(
+				get_option( 'users_can_register' )
+					/* translators: %s: singular item name, lowercase */
+					? sprintf( __( 'Log in or create a free account to add your %s. It only takes a minute.', 'premiumpress-classifieds' ), mb_strtolower( (string) $p['singular'] ) )
+					/* translators: %s: singular item name, lowercase */
+					: sprintf( __( 'Log in to add your %s.', 'premiumpress-classifieds' ), mb_strtolower( (string) $p['singular'] ) )
+			);
 		}
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- which item to load; ownership is checked.
@@ -138,21 +204,37 @@ final class PPClassifieds_Submit {
 		if ( '' === $title ) {
 			self::back( $back, 'title' );
 		}
+		// Required custom fields (Custom Fields screen), for the category being saved.
+		$cat = isset( $in['ppd_cat'] ) ? absint( $in['ppd_cat'] ) : 0;
+		foreach ( PPClassifieds_Profiles::fields() as $key => $field ) {
+			if ( ! empty( $field['required'] ) && PPClassifieds_Fields::applies( $field, $cat ? array( $cat ) : array() )
+				&& '' === PPClassifieds_Meta::sanitize_field( $field, $in['ppd_f'][ $key ] ?? '' ) ) {
+				self::back( $back, 'required' );
+			}
+		}
 		$terms_page = PPClassifieds_Settings::get()['terms_page'];
 		if ( ! $id && $terms_page && empty( $in['ppd_terms'] ) ) {
 			self::back( $back, 'terms' );
 		}
 
 		$moderate = PPClassifieds_Settings::get()['moderate'] && ! current_user_can( 'publish_posts' );
+		// New items from members: a few waiting at once, and a few an hour.
+		if ( ! $id && ! current_user_can( 'publish_posts' ) && self::too_many_new() ) {
+			self::back( $back, 'toomany' );
+		}
 		$data     = array(
 			'post_type'    => PPClassifieds_Post_Types::TYPE,
 			'post_title'   => $title,
 			'post_content' => isset( $in['ppd_description'] ) ? wp_kses_post( (string) $in['ppd_description'] ) : '',
 		);
 
+		$was = $id ? (string) get_post_status( $id ) : '';
 		if ( $id ) {
 			$data['ID'] = $id;
-			// Editing keeps the current status: a live item stays live.
+			// With approval on, a changed live item is checked again before it shows.
+			if ( $moderate && 'publish' === $was ) {
+				$data['post_status'] = 'pending';
+			}
 			$result = wp_update_post( wp_slash( $data ), true );
 		} else {
 			$data['post_author'] = get_current_user_id();
@@ -180,12 +262,40 @@ final class PPClassifieds_Submit {
 			);
 			$code = $moderate ? 'pending' : 'live';
 		}
+		if ( ! empty( $data['ID'] ) && $moderate && 'publish' === $was ) {
+			$code = 'pending';
+		}
 		if ( $image_error ) {
 			$code = 'image';
 		}
 
 		// Back to the form with the item loaded, so the member can keep editing.
 		self::back( add_query_arg( 'edit', $id, remove_query_arg( 'edit', $back ) ), $code );
+	}
+
+	/** True when this member already has several items waiting, or has added many this hour. */
+	private static function too_many_new(): bool {
+		$uid     = get_current_user_id();
+		$waiting = get_posts(
+			array(
+				'post_type'      => PPClassifieds_Post_Types::TYPE,
+				'post_status'    => array( 'pending', 'draft' ),
+				'author'         => $uid,
+				'posts_per_page' => self::MAX_WAITING,
+				'fields'         => 'ids',
+				'no_found_rows'  => true,
+			)
+		);
+		if ( count( $waiting ) >= self::MAX_WAITING ) {
+			return true;
+		}
+		$key   = 'ppclassifieds_rl_new_' . $uid;
+		$count = (int) get_transient( $key );
+		if ( $count >= self::MAX_PER_HOUR ) {
+			return true;
+		}
+		set_transient( $key, $count + 1, HOUR_IN_SECONDS );
+		return false;
 	}
 
 	/** @param array<string, mixed> $in */
@@ -235,6 +345,18 @@ final class PPClassifieds_Submit {
 				update_post_meta( $id, PPClassifieds_Meta::HOURS_META, $hours );
 			} else {
 				delete_post_meta( $id, PPClassifieds_Meta::HOURS_META );
+			}
+		}
+		// A pin the member moved on the map is kept, and an address lookup won't replace it.
+		if ( PPClassifieds_Profiles::has_section( 'location' ) && PPClassifieds_Map::enabled() && isset( $in['ppd_pin'] ) && is_array( $in['ppd_pin'] ) ) {
+			$lat = PPClassifieds_Meta::sanitize_coord( (string) ( $in['ppd_pin']['lat'] ?? '' ) );
+			$lng = PPClassifieds_Meta::sanitize_coord( (string) ( $in['ppd_pin']['lng'] ?? '' ) );
+			$old = PPClassifieds_Listing::coords( $id );
+			if ( '' !== $lat && '' !== $lng && abs( (float) $lat ) <= 90
+				&& ( ! $old || abs( $old['lat'] - (float) $lat ) > 0.000001 || abs( $old['lng'] - (float) $lng ) > 0.000001 ) ) {
+				update_post_meta( $id, 'lat', $lat );
+				update_post_meta( $id, 'lng', $lng );
+				update_post_meta( $id, '_ppclassifieds_geo_for', md5( PPClassifieds_Listing::address( $id ) ) );
 			}
 		}
 		// A changed address needs fresh coordinates.

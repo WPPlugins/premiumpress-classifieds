@@ -30,7 +30,15 @@ final class PPClassifieds_Compat {
 			return;
 		}
 		echo '<div class="notice notice-info is-dismissible"><p>';
-		echo esc_html__( 'PremiumPress Classifieds is paused because your PremiumPress theme now manages your ads and favourites. Nothing has been lost — you can deactivate this plugin.', 'premiumpress-classifieds' );
+		$many = mb_strtolower( (string) PPClassifieds_Profiles::current()['plural'] );
+		echo esc_html(
+			sprintf(
+				/* translators: 1: plugin name, 2: plural item name, lowercase */
+				__( '%1$s is paused because your PremiumPress theme now manages your %2$s and favourites. Nothing has been lost — you can deactivate this plugin.', 'premiumpress-classifieds' ),
+				PPCLASSIFIEDS_NAME,
+				$many
+			)
+		);
 		echo '</p></div>';
 	}
 
@@ -64,7 +72,8 @@ final class PPClassifieds_Compat {
 			return;
 		}
 		echo '<div class="notice notice-warning"><p>';
-		echo esc_html__( 'PremiumPress Classifieds is paused because another PremiumPress listings plugin is active. They share the same listings, so please keep only one of them active.', 'premiumpress-classifieds' );
+		/* translators: %s: plugin name */
+		echo esc_html( sprintf( __( '%s is paused because another PremiumPress listings plugin is active. They share the same listings, so please keep only one of them active.', 'premiumpress-classifieds' ), PPCLASSIFIEDS_NAME ) );
 		echo '</p></div>';
 	}
 }

@@ -37,6 +37,8 @@ final class PPClassifieds_Plugin {
 	public function boot(): void {
 		if ( PPClassifieds_Compat::theme_active() ) {
 			PPClassifieds_Compat::register_paused_notice();
+			// The theme now runs the site: give it this site's custom field list, once.
+			add_action( 'admin_init', array( 'PPClassifieds_Fields', 'hand_to_theme' ) );
 			return;
 		}
 		// Only one PremiumPress listings plugin can run at a time: they share the same
@@ -48,10 +50,17 @@ final class PPClassifieds_Plugin {
 		self::$running = true;
 
 		( new PPClassifieds_Post_Types() )->register();
-		( new PPClassifieds_Ads() )->register();
 		( new PPClassifieds_Meta() )->register();
 		( new PPClassifieds_Settings() )->register();
+		if ( is_admin() ) {
+			( new PPClassifieds_Admin_UI() )->register();
+			( new PPClassifieds_Admin_Listings() )->register();
+			( new PPClassifieds_Fields() )->register();
+			( new PPClassifieds_Admin_Editor() )->register();
+			( new PPClassifieds_Admin_Reviews() )->register();
+		}
 		( new PPClassifieds_Frontend() )->register();
+		( new PPClassifieds_Design() )->register();
 		( new PPClassifieds_Listings_Grid() )->register();
 		( new PPClassifieds_Geo() )->register();
 		( new PPClassifieds_Map() )->register();
@@ -61,12 +70,23 @@ final class PPClassifieds_Plugin {
 		( new PPClassifieds_Submit() )->register();
 		( new PPClassifieds_Engage() )->register();
 		( new PPClassifieds_Wizard() )->register();
+		( new PPClassifieds_Porting() )->register();
+		( new PPClassifieds_Switch() )->register();
+		// This plugin's own features (e.g. ad types, job applications).
+		foreach ( self::modules() as $module ) {
+			( new $module() )->register();
+		}
 
 		add_action( 'init', array( $this, 'maybe_flush' ), 999 );
 		// Sites that had the plugin before profiles existed record theirs too.
 		add_action( 'admin_init', array( 'PPClassifieds_Profiles', 'remember_single' ) );
 		// Coming back from a PremiumPress theme: our rules need rebuilding.
 		add_action( 'after_switch_theme', array( __CLASS__, 'request_flush' ) );
+	}
+
+	/** @return array<int, string> This plugin's own feature classes, set in the main plugin file. */
+	public static function modules(): array {
+		return array_values( array_filter( (array) PPCLASSIFIEDS_MODULES, 'class_exists' ) );
 	}
 
 	public function maybe_flush(): void {
@@ -86,7 +106,11 @@ final class PPClassifieds_Plugin {
 		// Only when this plugin will be in charge: no PremiumPress theme and no other
 		// PremiumPress listings plugin already running.
 		if ( ! PPClassifieds_Compat::theme_active() && ! PPClassifieds_Compat::sibling_active() ) {
-			PPClassifieds_Ads::activate();
+			foreach ( self::modules() as $module ) {
+				if ( method_exists( $module, 'activate' ) ) {
+					$module::activate();
+				}
+			}
 			PPClassifieds_Profiles::remember_single();
 			PPClassifieds_Pages::ensure();
 			PPClassifieds_Lifecycle::schedule();

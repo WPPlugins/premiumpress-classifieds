@@ -2,22 +2,42 @@
 	"$schema": "https://schemas.wp.org/trunk/block.json",
 	"apiVersion": 3,
 	"name": "ppclassifieds/search",
-	"title": "Directory Search",
+	"title": "Ad Search",
 	"category": "widgets",
 	"icon": "search",
-	"description": "A search form with results: keyword, category, location, distance and a map.",
-	"keywords": [ "directory", "search", "map", "near me" ],
+	"description": "An ad search form with results: keyword, category, ad type, price, location, distance and a map.",
+	"keywords": [
+		"directory",
+		"search",
+		"map",
+		"near me"
+	],
 	"textdomain": "premiumpress-classifieds",
 	"attributes": {
-		"number": { "type": "number", "default": 12 },
-		"columns": { "type": "number", "default": 3 },
-		"map": { "type": "boolean", "default": true }
+		"number": {
+			"type": "number",
+			"default": 12
+		},
+		"columns": {
+			"type": "number",
+			"default": 3
+		},
+		"map": {
+			"type": "boolean",
+			"default": true
+		}
 	},
 	"supports": {
 		"html": false,
 		"multiple": false,
-		"align": [ "wide", "full" ],
-		"spacing": { "margin": true, "padding": true }
+		"align": [
+			"wide",
+			"full"
+		],
+		"spacing": {
+			"margin": true,
+			"padding": true
+		}
 	},
 	"editorScript": "file:./index.js",
 	"style": "ppclassifieds-frontend"

@@ -3,12 +3,9 @@
  * Visitor engagement on listings: star reviews, favourites, "report this" and a
  * contact-the-owner form.
  *
- * Storage matches the PremiumPress themes:
- * - reviews: comments of type `review` with comment meta `rating` (1–5); the
- *   approved average is kept in the listing's `rating` post meta
- * - favourites: user meta `ppt_favorites`, an array of ids, newest first
- * - reports: comments of type and status `ppt_report` (never shown publicly)
- * Contact messages are emailed, not stored.
+ * Reviews and owner replies are comments (a reply never counts towards the
+ * rating), favourites are kept on the member's profile, and reports are private
+ * comments that are never shown publicly. Contact messages are emailed, not stored.
  *
  * The forms work without JavaScript (normal POST, then back to the listing with
  * a message); engage.js only adds the one-tap favourite toggle.
@@ -22,6 +19,9 @@ final class PPClassifieds_Engage {
 
 	const REVIEW_TYPE   = 'review';
 	const REPORT_TYPE   = 'ppt_report';
+	const REPLY_TYPE    = 'review_reply';
+	const A_REPLY       = 'ppclassifieds_review_reply';
+	const REPLY_MAX     = 1000;
 	const FAV_META      = 'ppt_favorites';
 	const A_REVIEW      = 'ppclassifieds_review';
 	const A_REPORT      = 'ppclassifieds_report';
@@ -29,6 +29,8 @@ final class PPClassifieds_Engage {
 	const A_FAV         = 'ppclassifieds_fav';
 	const REPORTS_PAGE  = 'ppclassifieds-reports';
 	const HOURLY_LIMIT  = 5;
+	/** Contact messages one listing can receive per hour. */
+	const LISTING_LIMIT = 10;
 
 	public function register(): void {
 		foreach ( array( self::A_REVIEW, self::A_REPORT, self::A_CONTACT ) as $action ) {
@@ -37,6 +39,9 @@ final class PPClassifieds_Engage {
 		}
 		add_action( 'wp_ajax_' . self::A_FAV, array( $this, 'ajax_fav' ) );
 		add_action( 'admin_post_' . self::A_FAV, array( $this, 'post_fav' ) );
+		add_action( 'admin_post_' . self::A_REPLY, array( $this, 'save_reply' ) );
+		add_action( 'admin_post_nopriv_' . self::A_REPLY, array( $this, 'save_reply' ) ); // Sends a logged-out owner to the login page.
+		add_action( 'delete_comment', array( $this, 'delete_replies' ), 10, 2 );
 		add_action( 'wp_enqueue_scripts', array( $this, 'assets' ) );
 
 		// Reviews live in their own section, so keep them (and reports) out of the
@@ -220,6 +225,167 @@ final class PPClassifieds_Engage {
 		);
 	}
 
+	/** Can the current user reply to reviews on this listing? Its owner and admins can. */
+	public static function can_reply( int $post_id ): bool {
+		$uid = get_current_user_id();
+		return $uid > 0 && ( (int) get_post_field( 'post_author', $post_id ) === $uid || current_user_can( 'manage_options' ) );
+	}
+
+	/** The owner's reply under a review, or null. */
+	public static function reply( int $review_id ): ?WP_Comment {
+		$r = get_comments(
+			array(
+				'parent' => $review_id,
+				'type'   => self::REPLY_TYPE,
+				'status' => 'approve',
+				'number' => 1,
+			)
+		);
+		return $r ? $r[0] : null;
+	}
+
+	/** Add, change or remove the owner's reply under a review. Works without JavaScript. */
+	public function save_reply(): void {
+		$rid  = isset( $_POST['review_id'] ) ? absint( $_POST['review_id'] ) : 0;
+		$rev  = $rid ? get_comment( $rid ) : null;
+		$pid  = $rev ? (int) $rev->comment_post_ID : 0;
+		$back = $pid ? (string) get_permalink( $pid ) : home_url( '/' );
+		if ( ! is_user_logged_in() ) {
+			self::back( wp_login_url( $back ), 'login' );
+		}
+		$nonce = isset( $_POST['_ppd_nonce'] ) ? sanitize_key( wp_unslash( $_POST['_ppd_nonce'] ) ) : '';
+		if ( ! $rev || ! wp_verify_nonce( $nonce, self::A_REPLY . '_' . $rid ) ) {
+			self::back( $back, 'failed', 'reviews' );
+		}
+		if ( self::REVIEW_TYPE !== $rev->comment_type || '1' !== (string) $rev->comment_approved || ! self::is_listing( $pid ) || ! self::can_reply( $pid ) ) {
+			self::back( $back, 'failed', 'reviews' );
+		}
+		$existing = self::reply( $rid );
+		if ( isset( $_POST['ppd_do'] ) && 'delete' === sanitize_key( wp_unslash( $_POST['ppd_do'] ) ) ) {
+			if ( $existing ) {
+				wp_delete_comment( (int) $existing->comment_ID, true );
+			}
+			self::back( $back, 'reply_removed', 'review-' . $rid );
+		}
+		$text = isset( $_POST['ppd_reply'] ) ? trim( sanitize_textarea_field( wp_unslash( $_POST['ppd_reply'] ) ) ) : '';
+		if ( '' === $text ) {
+			self::back( $back, 'reply_empty', 'review-' . $rid );
+		}
+		$text = mb_substr( $text, 0, self::REPLY_MAX );
+		if ( $existing ) {
+			wp_update_comment(
+				array(
+					'comment_ID'      => (int) $existing->comment_ID,
+					'comment_content' => $text,
+				)
+			);
+		} else {
+			$user = wp_get_current_user();
+			wp_insert_comment(
+				array(
+					'comment_post_ID'      => $pid,
+					'comment_parent'       => $rid,
+					'comment_type'         => self::REPLY_TYPE,
+					'comment_content'      => $text,
+					'comment_approved'     => 1,
+					'user_id'              => (int) $user->ID,
+					'comment_author'       => html_entity_decode( get_the_title( $pid ), ENT_QUOTES, 'UTF-8' ),
+					'comment_author_email' => (string) $user->user_email,
+				)
+			);
+			self::reply_email( $rev, $pid );
+		}
+		self::back( $back, 'replied', 'review-' . $rid );
+	}
+
+	/**
+	 * The owner's reply under a review, plus Reply / Edit / Remove for the owner and admins.
+	 * Returns escaped HTML.
+	 */
+	public static function reply_html( WP_Comment $review ): string {
+		$rid   = (int) $review->comment_ID;
+		$pid   = (int) $review->comment_post_ID;
+		$reply = self::reply( $rid );
+		$out   = '';
+		if ( $reply ) {
+			$out .= '<div class="ppd-review__reply">'
+				/* translators: %s: item title */
+				. '<p class="ppd-review__reply-head"><strong>' . esc_html( sprintf( __( 'Reply from %s', 'premiumpress-classifieds' ), $reply->comment_author ) ) . '</strong></p>'
+				. '<p class="ppd-review__text">' . nl2br( esc_html( $reply->comment_content ) ) . '</p></div>';
+		}
+		if ( '1' !== (string) $review->comment_approved || ! self::can_reply( $pid ) ) {
+			return $out;
+		}
+		$uid    = wp_unique_id( 'ppd-rp-' );
+		$action = esc_url( admin_url( 'admin-post.php' ) );
+		$hidden = '<input type="hidden" name="action" value="' . esc_attr( self::A_REPLY ) . '"><input type="hidden" name="review_id" value="' . esc_attr( (string) $rid ) . '">' . wp_nonce_field( self::A_REPLY . '_' . $rid, '_ppd_nonce', true, false );
+		$out   .= '<details class="ppd-disclosure ppd-review__reply-form"><summary>' . ( $reply ? esc_html__( 'Edit your reply', 'premiumpress-classifieds' ) : esc_html__( 'Reply', 'premiumpress-classifieds' ) ) . '</summary>'
+			. '<form method="post" action="' . $action . '" class="ppd-form ppd-form--compact">' . $hidden
+			. '<p class="ppd-form__field"><label for="' . esc_attr( $uid ) . '">' . esc_html__( 'Your public reply', 'premiumpress-classifieds' ) . '</label>'
+			. '<textarea id="' . esc_attr( $uid ) . '" name="ppd_reply" rows="3" required maxlength="' . esc_attr( (string) self::REPLY_MAX ) . '">' . esc_textarea( $reply ? $reply->comment_content : '' ) . '</textarea></p>'
+			. '<p class="ppd-form__actions"><button type="submit" class="ppd-button wp-element-button">' . esc_html__( 'Post reply', 'premiumpress-classifieds' ) . '</button>';
+		if ( $reply ) {
+			$out .= ' <button type="submit" name="ppd_do" value="delete" formnovalidate class="ppd-button ppd-button--ghost">' . esc_html__( 'Remove reply', 'premiumpress-classifieds' ) . '</button>';
+		}
+		$help = PPClassifieds_Settings::get()['emails']
+			? sprintf( /* translators: %s: singular item name, e.g. listing, job */ __( 'Shown under the review with your %s\'s name. The reviewer is told by email.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::one() )
+			: sprintf( /* translators: %s: singular item name, e.g. listing, job */ __( 'Shown under the review with your %s\'s name.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::one() );
+		$out .= '</p><p class="ppd-form__help">' . esc_html( $help ) . '</p></form></details>';
+		return $out;
+	}
+
+	/** A form's privacy line: the given sentence plus a link to the site's privacy policy, when it has one. */
+	public static function privacy_note( string $sentence ): string {
+		$link = function_exists( 'get_the_privacy_policy_link' ) ? get_the_privacy_policy_link() : '';
+		return esc_html( $sentence ) . ( '' !== $link ? ' ' . $link : '' );
+	}
+
+	/** Tell the reviewer the business has answered (new replies only, not edits). */
+	private static function reply_email( WP_Comment $review, int $post_id ): void {
+		$to = (string) $review->comment_author_email;
+		if ( ! PPClassifieds_Settings::get()['emails'] || ! is_email( $to ) || (int) $review->user_id === get_current_user_id() ) {
+			return;
+		}
+		// One email per review, however often a reply is removed and posted again.
+		if ( get_comment_meta( (int) $review->comment_ID, '_ppd_reply_mailed', true ) ) {
+			return;
+		}
+		update_comment_meta( (int) $review->comment_ID, '_ppd_reply_mailed', 1 );
+		$title = html_entity_decode( get_the_title( $post_id ), ENT_QUOTES, 'UTF-8' );
+		$site  = html_entity_decode( (string) get_bloginfo( 'name' ), ENT_QUOTES, 'UTF-8' );
+		wp_mail(
+			$to,
+			/* translators: %s: item title */
+			sprintf( __( '%s replied to your review', 'premiumpress-classifieds' ), $title ),
+			/* translators: 1: item title, 2: link to the review, 3: site name */
+			sprintf( __( "%1\$s has replied to your review.\n\nRead it here: %2\$s\n\n— %3\$s", 'premiumpress-classifieds' ), $title, (string) get_permalink( $post_id ) . '#ppd-review-' . (int) $review->comment_ID, $site ),
+			array( 'Content-Type: text/plain; charset=UTF-8' )
+		);
+	}
+
+	/**
+	 * A deleted review takes its reply with it.
+	 *
+	 * @param int        $id
+	 * @param WP_Comment $comment
+	 */
+	public function delete_replies( $id, $comment ): void {
+		if ( ! $comment instanceof WP_Comment || self::REVIEW_TYPE !== $comment->comment_type ) {
+			return;
+		}
+		$replies = get_comments(
+			array(
+				'parent' => (int) $id,
+				'type'   => self::REPLY_TYPE,
+				'status' => 'all',
+				'fields' => 'ids',
+			)
+		);
+		foreach ( $replies as $reply_id ) {
+			wp_delete_comment( (int) $reply_id, true );
+		}
+	}
+
 	/** The reviews section for a listing page. */
 	public static function reviews_html( int $post_id ): string {
 		if ( ! self::reviews_on() ) {
@@ -302,28 +468,47 @@ final class PPClassifieds_Engage {
 			self::back( $back, 'rating', 'reviews' );
 		}
 
-		// Follows Settings ▸ Discussion: "Comment must be manually approved".
-		$approved = get_option( 'comment_moderation' ) && ! current_user_can( 'moderate_comments' ) ? 0 : 1;
-		$cid      = wp_insert_comment(
-			array(
-				'comment_post_ID'      => $id,
-				'comment_content'      => $text,
-				'comment_type'         => self::REVIEW_TYPE,
-				'comment_approved'     => $approved,
-				'comment_author'       => $user->display_name,
-				'comment_author_email' => $user->user_email,
-				'user_id'              => (int) $user->ID,
-				'comment_meta'         => array( 'rating' => $rating ),
-			)
+		$data = array(
+			'comment_post_ID'      => $id,
+			'comment_content'      => $text,
+			'comment_type'         => self::REVIEW_TYPE,
+			'comment_author'       => $user->display_name,
+			'comment_author_email' => $user->user_email,
+			'comment_author_url'   => '',
+			'comment_author_IP'    => isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '',
+			'comment_agent'        => isset( $_SERVER['HTTP_USER_AGENT'] ) ? substr( sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ), 0, 254 ) : '',
+			'comment_date'         => current_time( 'mysql' ),
+			'comment_date_gmt'     => current_time( 'mysql', true ),
+			'comment_parent'       => 0,
+			'user_id'              => (int) $user->ID,
 		);
+		// WordPress's own comment checks: flood limit, duplicates, the disallowed words
+		// list, link limits, and spam filters such as Akismet.
+		// The "previously approved comment" rule is left out: approval follows the
+		// "must be manually approved" setting below, as it always has for reviews.
+		$data = (array) apply_filters( 'preprocess_comment', $data ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress's own comment filter, run as wp_new_comment() does.
+		add_filter( 'pre_option_comment_previously_approved', '__return_zero' );
+		$allowed = wp_allow_comment( $data, true );
+		remove_filter( 'pre_option_comment_previously_approved', '__return_zero' );
+		if ( is_wp_error( $allowed ) ) {
+			self::back( $back, 'comment_duplicate' === $allowed->get_error_code() ? 'twice' : 'slow', 'reviews' );
+		}
+		// Follows Settings ▸ Discussion: "Comment must be manually approved".
+		$approved = $allowed;
+		if ( 1 === (int) $approved && get_option( 'comment_moderation' ) && ! current_user_can( 'moderate_comments' ) ) {
+			$approved = 0;
+		}
+		$data['comment_approved'] = $approved;
+		$data['comment_meta']     = array( 'rating' => $rating );
+		$cid                      = wp_insert_comment( wp_slash( $data ) );
 		if ( ! $cid ) {
 			self::back( $back, 'failed', 'reviews' );
 		}
-		if ( ! $approved ) {
+		if ( 0 === (int) $approved && '0' === (string) $approved ) {
 			wp_notify_moderator( $cid );
 		}
 		self::sync_rating( $id );
-		self::back( $back, $approved ? 'reviewed' : 'review_pending', 'reviews' );
+		self::back( $back, 1 === (int) $approved && '1' === (string) $approved ? 'reviewed' : 'review_pending', 'reviews' );
 	}
 
 	/** @return array<string, string> */
@@ -348,9 +533,13 @@ final class PPClassifieds_Engage {
 
 	/** Allow at most HOURLY_LIMIT of an action per person per hour. */
 	private static function over_limit( string $kind ): bool {
-		$key   = 'ppclassifieds_rl_' . $kind . '_' . md5( self::who() );
+		return self::over_key( 'ppclassifieds_rl_' . $kind . '_' . md5( self::who() ), self::HOURLY_LIMIT );
+	}
+
+	/** Count one use of $key this hour; true once $max is reached. */
+	private static function over_key( string $key, int $max ): bool {
 		$count = (int) get_transient( $key );
-		if ( $count >= self::HOURLY_LIMIT ) {
+		if ( $count >= $max ) {
 			return true;
 		}
 		set_transient( $key, $count + 1, HOUR_IN_SECONDS );
@@ -398,13 +587,19 @@ final class PPClassifieds_Engage {
 		self::back( $back, 'reported', 'report' );
 	}
 
-	/** Where contact messages for a listing go: its own email, else its owner's. */
+	/**
+	 * Where contact messages for a listing go. Listings run by the site's own team
+	 * use the listing's email; a member's listing goes to the member's account email,
+	 * so the form can only ever reach a real, signed-up person.
+	 */
 	public static function contact_email( int $id ): string {
-		$email = (string) get_post_meta( $id, 'email', true );
-		if ( ! is_email( $email ) ) {
-			$owner = get_userdata( (int) get_post_field( 'post_author', $id ) );
-			$email = $owner ? (string) $owner->user_email : '';
+		$author = (int) get_post_field( 'post_author', $id );
+		$owner  = $author ? get_userdata( $author ) : false;
+		$listed = (string) get_post_meta( $id, 'email', true );
+		if ( ( ! $owner || user_can( $owner, 'edit_others_posts' ) ) && is_email( $listed ) ) {
+			return $listed;
 		}
+		$email = $owner ? (string) $owner->user_email : '';
 		return is_email( $email ) ? $email : '';
 	}
 
@@ -414,13 +609,14 @@ final class PPClassifieds_Engage {
 		if ( '' === $to || ! PPClassifieds_Profiles::has_section( 'contact' ) ) {
 			self::back( $back, 'failed', 'contact' );
 		}
-		$name    = isset( $in['ppd_name'] ) ? sanitize_text_field( (string) $in['ppd_name'] ) : '';
+		$name    = isset( $in['ppd_name'] ) ? mb_substr( sanitize_text_field( (string) $in['ppd_name'] ), 0, 100 ) : '';
 		$from    = isset( $in['ppd_email'] ) ? sanitize_email( (string) $in['ppd_email'] ) : '';
-		$message = isset( $in['ppd_message'] ) ? sanitize_textarea_field( (string) $in['ppd_message'] ) : '';
+		$message = isset( $in['ppd_message'] ) ? mb_substr( sanitize_textarea_field( (string) $in['ppd_message'] ), 0, 3000 ) : '';
 		if ( '' === $name || ! is_email( $from ) || strlen( $message ) < 10 ) {
 			self::back( $back, 'contact_missing', 'contact' );
 		}
-		if ( self::over_limit( 'contact' ) ) {
+		// A few per visitor, and a few per listing, each hour.
+		if ( self::over_limit( 'contact' ) || self::over_key( 'ppclassifieds_rl_contact_item_' . $id, self::LISTING_LIMIT ) ) {
 			self::back( $back, 'slow', 'contact' );
 		}
 		$site = html_entity_decode( (string) get_bloginfo( 'name' ), ENT_QUOTES, 'UTF-8' );
@@ -446,8 +642,11 @@ final class PPClassifieds_Engage {
 			'reviewed'        => array( 'success', __( 'Thanks for your review!', 'premiumpress-classifieds' ) ),
 			'review_pending'  => array( 'success', __( 'Thanks! Your review will appear once it has been approved.', 'premiumpress-classifieds' ) ),
 			'twice'           => array( 'error', __( 'You have already reviewed this.', 'premiumpress-classifieds' ) ),
-			'own'             => array( 'error', __( 'You can\'t review your own listing.', 'premiumpress-classifieds' ) ),
+			'own'             => array( 'error', sprintf( /* translators: %s: singular item name, e.g. listing, job */ __( 'You can\'t review your own %s.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::one() ) ),
 			'rating'          => array( 'error', __( 'Please choose a star rating.', 'premiumpress-classifieds' ) ),
+			'replied'         => array( 'success', __( 'Your reply has been posted.', 'premiumpress-classifieds' ) ),
+			'reply_removed'   => array( 'success', __( 'Your reply has been removed.', 'premiumpress-classifieds' ) ),
+			'reply_empty'     => array( 'error', __( 'Please write a reply.', 'premiumpress-classifieds' ) ),
 			'reported'        => array( 'success', __( 'Thanks, we\'ll take a look.', 'premiumpress-classifieds' ) ),
 			'sent'            => array( 'success', __( 'Your message has been sent.', 'premiumpress-classifieds' ) ),
 			'contact_missing' => array( 'error', __( 'Please add your name, a valid email address and a message.', 'premiumpress-classifieds' ) ),
@@ -496,7 +695,7 @@ final class PPClassifieds_Engage {
 	 */
 	public function comment_query( $args ): array {
 		if ( ! empty( $args['post_id'] ) && self::is_listing( $args['post_id'] ) ) {
-			$args['type__not_in'] = array( self::REVIEW_TYPE, self::REPORT_TYPE );
+			$args['type__not_in'] = array( self::REVIEW_TYPE, self::REPORT_TYPE, self::REPLY_TYPE );
 		}
 		return (array) $args;
 	}
@@ -514,7 +713,7 @@ final class PPClassifieds_Engage {
 			array_filter(
 				(array) $comments,
 				static function ( $c ) {
-					return ! in_array( $c->comment_type, array( self::REVIEW_TYPE, self::REPORT_TYPE ), true );
+					return ! in_array( $c->comment_type, array( self::REVIEW_TYPE, self::REPORT_TYPE, self::REPLY_TYPE ), true );
 				}
 			)
 		);
@@ -538,6 +737,18 @@ final class PPClassifieds_Engage {
 		add_submenu_page( 'edit.php?post_type=' . PPClassifieds_Post_Types::TYPE, __( 'Reports', 'premiumpress-classifieds' ), $label, 'moderate_comments', self::REPORTS_PAGE, array( $this, 'render_reports' ) );
 	}
 
+	/** Link that dismisses one report; with $offline it also takes the listing offline. */
+	private static function report_url( int $id, bool $offline = false ): string {
+		$args = array(
+			'action' => 'ppclassifieds_report_dismiss',
+			'id'     => $id,
+		);
+		if ( $offline ) {
+			$args['offline'] = 1;
+		}
+		return wp_nonce_url( add_query_arg( $args, admin_url( 'admin-post.php' ) ), 'ppclassifieds_report_dismiss_' . $id );
+	}
+
 	public function render_reports(): void {
 		if ( ! current_user_can( 'moderate_comments' ) ) {
 			return;
@@ -549,29 +760,75 @@ final class PPClassifieds_Engage {
 				'number' => 200,
 			)
 		);
-		echo '<div class="wrap"><h1>' . esc_html__( 'Reports', 'premiumpress-classifieds' ) . '</h1>';
-		echo '<p>' . esc_html__( 'Things visitors have flagged. Fix or remove the item, then dismiss the report.', 'premiumpress-classifieds' ) . '</p>';
+		$n = count( $reports );
+		PPClassifieds_Admin_UI::open( 'reports', __( 'Reports', 'premiumpress-classifieds' ), sprintf( /* translators: %s: plural item name, capitalised, e.g. Listings */ __( '%s visitors have told you about.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::many( true ) ) );
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
+		$msg = isset( $_GET['ppd_msg'] ) ? sanitize_key( wp_unslash( $_GET['ppd_msg'] ) ) : '';
+		if ( 'dismissed' === $msg ) {
+			echo '<div class="ppd-a-note ppd-a-note--ok">' . esc_html( sprintf( /* translators: %s: singular item name, e.g. listing, job */ __( 'Report dismissed. The %s stays as it is.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::one() ) ) . '</div>';
+		} elseif ( 'offline' === $msg ) {
+			echo '<div class="ppd-a-note ppd-a-note--ok">' . esc_html( sprintf( /* translators: 1: singular item name, e.g. listing, job, 2: plural item name, capitalised, e.g. Listings */ __( 'The %1$s is now offline (saved as a draft) and the report is closed. You can put it back live from %2$s.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::one(), PPClassifieds_Profiles::many( true ) ) ) . '</div>';
+		}
 		if ( ! $reports ) {
-			echo '<p><em>' . esc_html__( 'No open reports.', 'premiumpress-classifieds' ) . '</em></p></div>';
+			echo '<section class="ppd-a-card"><div class="ppd-a-empty ppd-a-empty--big"><span class="ppd-a-empty-ic">';
+			PPClassifieds_Admin_UI::e_icon( 'checkc', 22 );
+			echo '</span><strong>' . esc_html__( 'All clear', 'premiumpress-classifieds' ) . '</strong><span>' . esc_html( sprintf( /* translators: %s: one item with its article, e.g. a listing, an ad */ __( 'No visitor has reported anything. When someone uses "Report this" on %s, it shows up here and you get an email.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::a_one() ) ) . '</span></div></section>';
+			PPClassifieds_Admin_UI::close();
 			return;
 		}
-		echo '<table class="widefat striped"><thead><tr><th>' . esc_html__( 'Item', 'premiumpress-classifieds' ) . '</th><th>' . esc_html__( 'Report', 'premiumpress-classifieds' ) . '</th><th>' . esc_html__( 'From', 'premiumpress-classifieds' ) . '</th><th>' . esc_html__( 'Date', 'premiumpress-classifieds' ) . '</th><th></th></tr></thead><tbody>';
+		/* translators: %d: number of open reports */
+		echo '<p class="ppd-rp-lead">' . esc_html( sprintf( _n( '%d report to look at.', '%d reports to look at.', $n, 'premiumpress-classifieds' ), $n ) ) . ' ' . esc_html( sprintf( /* translators: %s: singular item name, e.g. listing, job */ __( 'Check the %s, then either take it offline or dismiss the report if nothing needs changing.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::one() ) ) . '</p>';
+
+		$tones   = array(
+			'spam'      => 'red',
+			'offensive' => 'red',
+			'wrong'     => 'orange',
+			'closed'    => 'grey',
+			'other'     => 'blue',
+		);
+		$reasons = self::report_reasons();
+		echo '<section class="ppd-a-card ppd-rp-list">';
 		foreach ( $reports as $r ) {
-			$pid = (int) $r->comment_post_ID;
-			printf(
-				'<tr><td><a href="%1$s">%2$s</a> &middot; <a href="%3$s">%4$s</a></td><td>%5$s</td><td>%6$s</td><td>%7$s</td><td><a class="button" href="%8$s">%9$s</a></td></tr>',
-				esc_url( (string) get_edit_post_link( $pid ) ),
-				esc_html( get_the_title( $pid ) ),
-				esc_url( (string) get_permalink( $pid ) ),
-				esc_html__( 'View', 'premiumpress-classifieds' ),
-				nl2br( esc_html( $r->comment_content ) ),
-				esc_html( $r->comment_author ),
-				esc_html( mysql2date( (string) get_option( 'date_format' ), $r->comment_date ) ),
-				esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=ppclassifieds_report_dismiss&id=' . (int) $r->comment_ID ), 'ppclassifieds_report_dismiss_' . (int) $r->comment_ID ) ),
-				esc_html__( 'Dismiss', 'premiumpress-classifieds' )
-			);
+			$pid    = (int) $r->comment_post_ID;
+			$parts  = preg_split( "/\r?\n\r?\n/", trim( (string) $r->comment_content ), 2 );
+			$label  = (string) ( $parts[0] ?? '' );
+			$note   = trim( (string) ( $parts[1] ?? '' ) );
+			$reason = (string) array_search( $label, $reasons, true );
+			$img    = PPClassifieds_Listing::primary_image_id( $pid );
+			$live   = 'publish' === get_post_status( $pid );
+			echo '<article class="ppd-rp">';
+			echo '<a class="ppd-rp-thumb" href="' . esc_url( PPClassifieds_Admin_Editor::url( $pid ) ) . '">';
+			if ( $img ) {
+				echo wp_get_attachment_image( $img, 'thumbnail', false, array( 'alt' => '' ) );
+			} else {
+				echo '<span>' . esc_html( PPClassifieds_Admin_UI::initials( get_the_title( $pid ) ) ) . '</span>';
+			}
+			echo '</a><div class="ppd-rp-main"><div class="ppd-rp-head"><a class="ppd-rp-title" href="' . esc_url( PPClassifieds_Admin_Editor::url( $pid ) ) . '">' . esc_html( get_the_title( $pid ) ) . '</a>';
+			echo PPClassifieds_Admin_UI::pill( '' !== $label ? $label : __( 'Reported', 'premiumpress-classifieds' ), $tones[ $reason ] ?? 'blue' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in pill().
+			if ( ! $live ) {
+				echo PPClassifieds_Admin_UI::pill( __( 'Offline', 'premiumpress-classifieds' ), 'grey' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in pill().
+			}
+			echo '</div>';
+			if ( '' !== $note ) {
+				echo '<blockquote class="ppd-rp-note">' . nl2br( esc_html( $note ) ) . '</blockquote>';
+			} else {
+				echo '<p class="ppd-rp-none">' . esc_html__( 'No extra details were given.', 'premiumpress-classifieds' ) . '</p>';
+			}
+			/* translators: 1: who sent it, 2: how long ago */
+			echo '<p class="ppd-rp-meta">' . esc_html( sprintf( __( 'Sent by %1$s, %2$s ago', 'premiumpress-classifieds' ), $r->comment_author, human_time_diff( (int) strtotime( $r->comment_date_gmt . ' UTC' ) ) ) ) . '</p></div>';
+			echo '<div class="ppd-rp-actions">';
+			if ( $live ) {
+				echo '<a class="ppd-a-btn" href="' . esc_url( (string) get_permalink( $pid ) ) . '" target="_blank" rel="noopener">' . esc_html( sprintf( /* translators: %s: singular item name, e.g. listing, job */ __( 'View %s', 'premiumpress-classifieds' ), PPClassifieds_Profiles::one() ) ) . '</a>';
+			}
+			echo '<a class="ppd-a-btn" href="' . esc_url( PPClassifieds_Admin_Editor::url( $pid ) ) . '">' . esc_html( sprintf( /* translators: %s: singular item name, e.g. listing, job */ __( 'Edit %s', 'premiumpress-classifieds' ), PPClassifieds_Profiles::one() ) ) . '</a>';
+			if ( $live && current_user_can( 'edit_post', $pid ) ) {
+				echo '<a class="ppd-a-btn ppd-a-btn--danger" href="' . esc_url( self::report_url( (int) $r->comment_ID, true ) ) . '" data-ppd-confirm="' . esc_attr( sprintf( /* translators: %s: listing title */ __( 'Take "%s" offline? It is saved as a draft, so you can put it back later.', 'premiumpress-classifieds' ), get_the_title( $pid ) ) ) . '">' . esc_html__( 'Take offline', 'premiumpress-classifieds' ) . '</a>';
+			}
+			echo '<a class="ppd-a-btn ppd-a-btn--primary" href="' . esc_url( self::report_url( (int) $r->comment_ID ) ) . '">' . esc_html__( 'Dismiss', 'premiumpress-classifieds' ) . '</a>';
+			echo '</div></article>';
 		}
-		echo '</tbody></table></div>';
+		echo '</section>';
+		PPClassifieds_Admin_UI::close();
 	}
 
 	public function dismiss_report(): void {
@@ -579,10 +836,24 @@ final class PPClassifieds_Engage {
 		check_admin_referer( 'ppclassifieds_report_dismiss_' . $id );
 		$c = get_comment( $id );
 		if ( ! current_user_can( 'moderate_comments' ) || ! $c || self::REPORT_TYPE !== $c->comment_type ) {
-			wp_die( esc_html__( 'You are not allowed to do that.', 'premiumpress-classifieds' ) );
+			wp_die( esc_html__( 'You are not allowed to do that.', 'premiumpress-classifieds' ), '', array( 'response' => 403 ) );
+		}
+		$msg = 'dismissed';
+		if ( ! empty( $_GET['offline'] ) ) {
+			$pid = (int) $c->comment_post_ID;
+			if ( ! current_user_can( 'edit_post', $pid ) || PPClassifieds_Post_Types::TYPE !== get_post_type( $pid ) ) {
+				wp_die( esc_html__( 'You are not allowed to do that.', 'premiumpress-classifieds' ), '', array( 'response' => 403 ) );
+			}
+			wp_update_post(
+				array(
+					'ID'          => $pid,
+					'post_status' => 'draft',
+				)
+			);
+			$msg = 'offline';
 		}
 		wp_delete_comment( $id, true );
-		wp_safe_redirect( admin_url( 'edit.php?post_type=' . PPClassifieds_Post_Types::TYPE . '&page=' . self::REPORTS_PAGE ) );
+		wp_safe_redirect( admin_url( 'edit.php?post_type=' . PPClassifieds_Post_Types::TYPE . '&page=' . self::REPORTS_PAGE . '&ppd_msg=' . $msg ) );
 		exit;
 	}
 }

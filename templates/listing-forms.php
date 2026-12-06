@@ -39,7 +39,7 @@ $ppclassifieds_contact = PPClassifieds_Profiles::has_section( 'contact' ) && '' 
 				<textarea id="<?php echo esc_attr( $ppclassifieds_uid ); ?>-msg" name="ppd_message" rows="4" required minlength="10" maxlength="3000"></textarea>
 			</p>
 			<p><button type="submit" class="ppd-button wp-element-button"><?php esc_html_e( 'Send', 'premiumpress-classifieds' ); ?></button></p>
-			<p class="ppd-form__help"><?php esc_html_e( 'Your message and email address go straight to the owner by email.', 'premiumpress-classifieds' ); ?></p>
+			<p class="ppd-form__help"><?php echo wp_kses_post( PPClassifieds_Engage::privacy_note( __( 'Your message and email address go straight to the owner by email.', 'premiumpress-classifieds' ) ) ); ?></p>
 		</form>
 	</section>
 <?php endif; ?>

@@ -74,7 +74,8 @@ final class PPClassifieds_Meta {
 				array(
 					'type'              => 'string',
 					'single'            => true,
-					'show_in_rest'      => true,
+					// The email is for the editor only, never the public data feed.
+					'show_in_rest'      => 'email' === $def[1] ? array( 'schema' => array( 'type' => 'string', 'context' => array( 'edit' ) ) ) : true,
 					'sanitize_callback' => 'email' === $def[1] ? 'sanitize_email' : ( 'url' === $def[1] ? 'esc_url_raw' : 'sanitize_text_field' ),
 					'auth_callback'     => $auth,
 				)
@@ -168,18 +169,37 @@ final class PPClassifieds_Meta {
 			$id    = 'ppd-f-' . $key;
 			$name  = 'ppd_f[' . $key . ']';
 			$type  = (string) ( $field['type'] ?? 'text' );
+			$cats  = implode( ',', array_map( 'absint', (array) ( $field['categories'] ?? array() ) ) );
 
-			echo '<div class="ppd-field">';
-			if ( 'checkbox' === $type ) {
-				$on = array_map( 'trim', explode( ',', $value ) );
+			if ( 'title' === $type ) {
+				echo '<h3 class="ppd-field-caption" data-ppd-cats="' . esc_attr( $cats ) . '">' . esc_html( (string) $field['label'] ) . '</h3>';
+				continue;
+			}
+			echo '<div class="ppd-field' . ( in_array( $type, array( 'checkbox', 'radio', 'textarea' ), true ) ? ' ppd-field--wide' : '' ) . '" data-ppd-cats="' . esc_attr( $cats ) . '">';
+			if ( 'radio' === $type ) {
 				echo '<fieldset><legend>' . esc_html( (string) $field['label'] ) . '</legend>';
 				foreach ( (array) ( $field['options'] ?? array() ) as $opt ) {
 					printf(
-						'<label class="ppd-check"><input type="checkbox" name="%1$s[]" value="%2$s" %3$s> %4$s</label>',
+						'<label class="ppd-check"><input type="radio" name="%1$s" value="%2$s" %3$s> %4$s</label>',
 						esc_attr( $name ),
 						esc_attr( $opt ),
-						checked( in_array( $opt, $on, true ), true, false ),
+						checked( $opt, $value, false ),
 						esc_html( $opt )
+					);
+				}
+				echo '</fieldset>';
+			} elseif ( 'textarea' === $type ) {
+				printf( '<label for="%1$s">%2$s</label><textarea id="%1$s" name="%3$s" rows="4" class="widefat">%4$s</textarea>', esc_attr( $id ), esc_html( (string) $field['label'] ), esc_attr( $name ), esc_textarea( $value ) );
+			} elseif ( 'checkbox' === $type ) {
+				$on = array_map( 'trim', explode( ',', $value ) );
+				echo '<fieldset><legend>' . esc_html( (string) $field['label'] ) . '</legend>';
+				foreach ( PPClassifieds_Profiles::options( $field ) as $opt => $opt_label ) {
+					printf(
+						'<label class="ppd-check"><input type="checkbox" name="%1$s[]" value="%2$s" %3$s> %4$s</label>',
+						esc_attr( $name ),
+						esc_attr( (string) $opt ),
+						checked( in_array( (string) $opt, $on, true ), true, false ),
+						esc_html( $opt_label )
 					);
 				}
 				echo '</fieldset>';
@@ -198,7 +218,7 @@ final class PPClassifieds_Meta {
 					'<label for="%1$s">%2$s</label><input type="%3$s" id="%1$s" name="%4$s" value="%5$s" class="widefat"%6$s>',
 					esc_attr( $id ),
 					esc_html( $label ),
-					esc_attr( 'number' === $type ? 'number' : ( 'url' === $type ? 'url' : 'text' ) ),
+					esc_attr( 'number' === $type ? 'number' : ( 'url' === $type ? 'url' : ( 'date' === $type ? 'date' : 'text' ) ) ),
 					esc_attr( $name ),
 					esc_attr( $value ),
 					'number' === $type ? ' min="0" step="any"' : ''
@@ -232,7 +252,7 @@ final class PPClassifieds_Meta {
 			);
 		}
 		echo '</div>';
-		echo '<p class="description">' . esc_html__( 'Coordinates place the listing on the map and in distance searches.', 'premiumpress-classifieds' ) . '</p>';
+		echo '<p class="description">' . esc_html( sprintf( /* translators: %s: singular item name, e.g. listing, job */ __( 'Coordinates place the %s on the map and in distance searches.', 'premiumpress-classifieds' ), PPClassifieds_Profiles::one() ) ) . '</p>';
 	}
 
 	/** @param WP_Post $post */
@@ -302,7 +322,7 @@ final class PPClassifieds_Meta {
 		}
 
 		// Only sections the active profile shows are saved. Data from sections it
-		// hides (say, opening hours on a classifieds site) is left untouched.
+		// hides (say, opening hours on a job board) is left untouched.
 		// Each value is sanitised by the callback registered in register_meta().
 		$in   = isset( $_POST['ppd'] ) && is_array( $_POST['ppd'] ) ? wp_unslash( $_POST['ppd'] ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		$keys = array();
@@ -357,8 +377,17 @@ final class PPClassifieds_Meta {
 				$picked = array_values( array_intersect( $options, array_map( 'trim', array_map( 'strval', $picked ) ) ) );
 				return implode( ',', $picked );
 			case 'select':
+			case 'radio':
 				$value = trim( (string) $value );
 				return in_array( $value, $options, true ) ? $value : '';
+			case 'textarea':
+				return str_replace( array( "\r\n", "\r" ), "\n", sanitize_textarea_field( (string) $value ) );
+			case 'date':
+				$value = trim( (string) $value );
+				$d     = DateTimeImmutable::createFromFormat( '!Y-m-d', $value );
+				return $d && $d->format( 'Y-m-d' ) === $value ? $value : '';
+			case 'title':
+				return '';
 			case 'number':
 				$value = str_replace( array( ',', ' ' ), '', trim( (string) $value ) );
 				return is_numeric( $value ) && (float) $value >= 0 ? (string) ( $value + 0 ) : '';
@@ -420,7 +449,7 @@ final class PPClassifieds_Meta {
 	}
 
 	/** @param array<string, array{open:bool}> $hours */
-	private static function any_open( array $hours ): bool {
+	public static function any_open( array $hours ): bool {
 		foreach ( $hours as $d ) {
 			if ( ! empty( $d['open'] ) ) {
 				return true;

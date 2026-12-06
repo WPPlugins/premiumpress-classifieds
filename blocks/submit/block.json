@@ -2,13 +2,21 @@
 	"$schema": "https://schemas.wp.org/trunk/block.json",
 	"apiVersion": 3,
 	"name": "ppclassifieds/submit",
-	"title": "Add Listing Form",
+	"title": "Add an Ad Form",
 	"category": "widgets",
 	"icon": "plus-alt",
-	"description": "The form members use to add or edit their own listing.",
-	"keywords": [ "directory", "submit", "add listing", "form" ],
+	"description": "The form members use to post or edit their own ad.",
+	"keywords": [
+		"directory",
+		"submit",
+		"add listing",
+		"form"
+	],
 	"textdomain": "premiumpress-classifieds",
-	"supports": { "html": false, "multiple": false },
+	"supports": {
+		"html": false,
+		"multiple": false
+	},
 	"editorScript": "file:./index.js",
 	"style": "ppclassifieds-frontend"
 }

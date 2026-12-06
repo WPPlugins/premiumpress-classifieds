@@ -28,7 +28,7 @@ $ppclassifieds_uid   = wp_unique_id( 'ppd-rv-' );
 		</p>
 		<ol class="ppd-reviews__list">
 			<?php foreach ( $args['reviews'] as $ppclassifieds_r ) : ?>
-				<li class="ppd-review">
+				<li class="ppd-review" id="ppd-review-<?php echo esc_attr( (string) $ppclassifieds_r->comment_ID ); ?>">
 					<p class="ppd-review__head">
 						<?php echo PPClassifieds_Engage::stars( (float) get_comment_meta( (int) $ppclassifieds_r->comment_ID, 'rating', true ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in stars(). ?>
 						<strong><?php echo esc_html( $ppclassifieds_r->comment_author ); ?></strong>
@@ -37,6 +37,7 @@ $ppclassifieds_uid   = wp_unique_id( 'ppd-rv-' );
 					<?php if ( '' !== trim( $ppclassifieds_r->comment_content ) ) : ?>
 						<p class="ppd-review__text"><?php echo nl2br( esc_html( $ppclassifieds_r->comment_content ) ); ?></p>
 					<?php endif; ?>
+					<?php echo PPClassifieds_Engage::reply_html( $ppclassifieds_r ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in reply_html(). ?>
 				</li>
 			<?php endforeach; ?>
 		</ol>
@@ -71,6 +72,7 @@ $ppclassifieds_uid   = wp_unique_id( 'ppd-rv-' );
 					<textarea id="<?php echo esc_attr( $ppclassifieds_uid ); ?>-text" name="ppd_review" rows="4" maxlength="3000"></textarea>
 				</p>
 				<p><button type="submit" class="ppd-button wp-element-button"><?php esc_html_e( 'Post review', 'premiumpress-classifieds' ); ?></button></p>
+				<p class="ppd-form__help"><?php echo wp_kses_post( PPClassifieds_Engage::privacy_note( __( 'Your name, rating and review are shown publicly on this page.', 'premiumpress-classifieds' ) ) ); ?></p>
 			</form>
 		</details>
 	<?php endif; ?>

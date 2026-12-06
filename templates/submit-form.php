@@ -22,6 +22,9 @@ $ppclassifieds_meta    = static function ( $key ) use ( $ppclassifieds_id ) {
 };
 $ppclassifieds_term    = static function ( $tax ) use ( $ppclassifieds_id ) {
 	$t = $ppclassifieds_id ? get_the_terms( $ppclassifieds_id, $tax ) : false;
+	if ( ! $ppclassifieds_id && PPClassifieds_Post_Types::TAX_LOCATION === $tax ) {
+		return PPClassifieds_Wizard::home_place(); // New listings start in the town picked in setup.
+	}
 	return is_array( $t ) && $t ? (int) $t[0]->term_id : 0;
 };
 $ppclassifieds_images  = $ppclassifieds_id ? PPClassifieds_Listing::image_ids( $ppclassifieds_id ) : array();
@@ -99,20 +102,40 @@ $ppclassifieds_terms   = PPClassifieds_Settings::get()['terms_page'];
 						$ppclassifieds_fid   = $ppclassifieds_uid . '-f-' . $ppclassifieds_key;
 						$ppclassifieds_type  = (string) ( $ppclassifieds_field['type'] ?? 'text' );
 						$ppclassifieds_label = (string) $ppclassifieds_field['label'] . ( ! empty( $ppclassifieds_field['money'] ) ? ' (' . PPClassifieds_Profiles::currency_symbol() . ')' : '' );
+						$ppclassifieds_req   = ! empty( $ppclassifieds_field['required'] );
 						?>
-						<?php if ( 'checkbox' === $ppclassifieds_type ) : ?>
+						<?php if ( 'title' === $ppclassifieds_type ) : ?>
+							<h3 class="ppd-form__caption ppd-form__field--wide"><?php echo esc_html( $ppclassifieds_label ); ?></h3>
+						<?php elseif ( 'radio' === $ppclassifieds_type ) : ?>
 							<fieldset class="ppd-form__field ppd-form__field--wide">
-								<legend><?php echo esc_html( $ppclassifieds_label ); ?></legend>
+								<legend><?php echo esc_html( $ppclassifieds_label ); ?><?php echo $ppclassifieds_req ? ' <span class="ppd-req" aria-hidden="true">*</span>' : ''; ?></legend>
 								<div class="ppd-form__checks">
 									<?php foreach ( (array) $ppclassifieds_field['options'] as $ppclassifieds_opt ) : ?>
-										<label><input type="checkbox" name="ppd_f[<?php echo esc_attr( $ppclassifieds_key ); ?>][]" value="<?php echo esc_attr( $ppclassifieds_opt ); ?>" <?php checked( in_array( $ppclassifieds_opt, array_map( 'trim', explode( ',', $ppclassifieds_value ) ), true ) ); ?>> <?php echo esc_html( $ppclassifieds_opt ); ?></label>
+										<label><input type="radio" name="ppd_f[<?php echo esc_attr( $ppclassifieds_key ); ?>]" value="<?php echo esc_attr( $ppclassifieds_opt ); ?>" <?php checked( $ppclassifieds_opt, $ppclassifieds_value ); ?><?php echo $ppclassifieds_req ? ' required' : ''; ?>> <?php echo esc_html( $ppclassifieds_opt ); ?></label>
+									<?php endforeach; ?>
+								</div>
+							</fieldset>
+						<?php elseif ( 'textarea' === $ppclassifieds_type ) : ?>
+							<p class="ppd-form__field ppd-form__field--wide">
+								<label for="<?php echo esc_attr( $ppclassifieds_fid ); ?>"><?php echo esc_html( $ppclassifieds_label ); ?><?php echo $ppclassifieds_req ? ' <span class="ppd-req" aria-hidden="true">*</span>' : ''; ?></label>
+								<textarea id="<?php echo esc_attr( $ppclassifieds_fid ); ?>" name="ppd_f[<?php echo esc_attr( $ppclassifieds_key ); ?>]" rows="4"<?php echo $ppclassifieds_req ? ' required' : ''; ?>><?php echo esc_textarea( $ppclassifieds_value ); ?></textarea>
+								<?php if ( ! empty( $ppclassifieds_field['help'] ) ) : ?>
+									<span class="ppd-form__help"><?php echo esc_html( (string) $ppclassifieds_field['help'] ); ?></span>
+								<?php endif; ?>
+							</p>
+						<?php elseif ( 'checkbox' === $ppclassifieds_type ) : ?>
+							<fieldset class="ppd-form__field ppd-form__field--wide">
+								<legend><?php echo esc_html( $ppclassifieds_label ); ?><?php echo $ppclassifieds_req ? ' <span class="ppd-req" aria-hidden="true">*</span>' : ''; ?></legend>
+								<div class="ppd-form__checks">
+									<?php foreach ( PPClassifieds_Profiles::options( $ppclassifieds_field ) as $ppclassifieds_opt => $ppclassifieds_opt_label ) : ?>
+										<label><input type="checkbox" name="ppd_f[<?php echo esc_attr( $ppclassifieds_key ); ?>][]" value="<?php echo esc_attr( (string) $ppclassifieds_opt ); ?>" <?php checked( in_array( (string) $ppclassifieds_opt, array_map( 'trim', explode( ',', $ppclassifieds_value ) ), true ) ); ?>> <?php echo esc_html( $ppclassifieds_opt_label ); ?></label>
 									<?php endforeach; ?>
 								</div>
 							</fieldset>
 						<?php elseif ( 'select' === $ppclassifieds_type ) : ?>
 							<p class="ppd-form__field">
-								<label for="<?php echo esc_attr( $ppclassifieds_fid ); ?>"><?php echo esc_html( $ppclassifieds_label ); ?></label>
-								<select id="<?php echo esc_attr( $ppclassifieds_fid ); ?>" name="ppd_f[<?php echo esc_attr( $ppclassifieds_key ); ?>]">
+								<label for="<?php echo esc_attr( $ppclassifieds_fid ); ?>"><?php echo esc_html( $ppclassifieds_label ); ?><?php echo $ppclassifieds_req ? ' <span class="ppd-req" aria-hidden="true">*</span>' : ''; ?></label>
+								<select id="<?php echo esc_attr( $ppclassifieds_fid ); ?>" name="ppd_f[<?php echo esc_attr( $ppclassifieds_key ); ?>]"<?php echo $ppclassifieds_req ? ' required' : ''; ?>>
 									<option value=""><?php esc_html_e( '— Choose —', 'premiumpress-classifieds' ); ?></option>
 									<?php foreach ( PPClassifieds_Profiles::options( $ppclassifieds_field ) as $ppclassifieds_opt => $ppclassifieds_opt_label ) : ?>
 										<option value="<?php echo esc_attr( (string) $ppclassifieds_opt ); ?>" <?php selected( (string) $ppclassifieds_opt, $ppclassifieds_value ); ?>><?php echo esc_html( $ppclassifieds_opt_label ); ?></option>
@@ -121,8 +144,8 @@ $ppclassifieds_terms   = PPClassifieds_Settings::get()['terms_page'];
 							</p>
 						<?php else : ?>
 							<p class="ppd-form__field">
-								<label for="<?php echo esc_attr( $ppclassifieds_fid ); ?>"><?php echo esc_html( $ppclassifieds_label ); ?></label>
-								<input type="<?php echo 'number' === $ppclassifieds_type ? 'number' : 'text'; ?>" id="<?php echo esc_attr( $ppclassifieds_fid ); ?>" name="ppd_f[<?php echo esc_attr( $ppclassifieds_key ); ?>]" value="<?php echo esc_attr( $ppclassifieds_value ); ?>"<?php echo 'number' === $ppclassifieds_type ? ' min="0" step="any"' : ''; ?>>
+								<label for="<?php echo esc_attr( $ppclassifieds_fid ); ?>"><?php echo esc_html( $ppclassifieds_label ); ?><?php echo $ppclassifieds_req ? ' <span class="ppd-req" aria-hidden="true">*</span>' : ''; ?></label>
+								<input type="<?php echo esc_attr( in_array( $ppclassifieds_type, array( 'number', 'url', 'date' ), true ) ? $ppclassifieds_type : 'text' ); ?>" id="<?php echo esc_attr( $ppclassifieds_fid ); ?>" name="ppd_f[<?php echo esc_attr( $ppclassifieds_key ); ?>]" value="<?php echo esc_attr( $ppclassifieds_value ); ?>"<?php echo 'number' === $ppclassifieds_type ? ' min="0" step="any"' : ''; ?><?php echo $ppclassifieds_req ? ' required' : ''; ?>>
 								<?php if ( ! empty( $ppclassifieds_field['help'] ) ) : ?>
 									<span class="ppd-form__help"><?php echo esc_html( (string) $ppclassifieds_field['help'] ); ?></span>
 								<?php endif; ?>
@@ -153,6 +176,9 @@ $ppclassifieds_terms   = PPClassifieds_Settings::get()['terms_page'];
 						</p>
 					<?php endforeach; ?>
 				</div>
+				<?php if ( PPClassifieds_Meta::location_fields() === $ppclassifieds_fields ) : ?>
+					<?php echo PPClassifieds_Submit::pin_picker( $ppclassifieds_id ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in pin_picker(). ?>
+				<?php endif; ?>
 			</fieldset>
 		<?php endforeach; ?>
 

@@ -4,10 +4,8 @@
  * themes do: a profile sets the labels, the listing fields, which sections apply
  * and which theme the Upgrade screen points to.
  *
- * The chosen profile lives in the theme's own option (`ppt_theme`) with the
- * theme's keys, so a site that upgrades opens the matching theme in the same
- * niche. Field keys and option values also match the theme's, so field data
- * carries over unchanged.
+ * The chosen site type and field data are stored in the same format as the
+ * PremiumPress themes, so a site that upgrades keeps them.
  *
  * Only released profiles are enabled (filter `ppclassifieds_enabled_profiles`).
  *
@@ -38,104 +36,15 @@ final class PPClassifieds_Profiles {
 			return self::$defs;
 		}
 
-		self::$defs = (array) apply_filters(
-			'ppclassifieds_profiles',
-			array(
-				'classifieds' => array(
-					'label'       => __( 'Classified ads', 'premiumpress-classifieds' ),
-					'description' => __( 'People post items to sell, rent out, swap or give away, with a price and a location.', 'premiumpress-classifieds' ),
-					'singular'    => __( 'Ad', 'premiumpress-classifieds' ),
-					'plural'      => __( 'Ads', 'premiumpress-classifieds' ),
-					'menu'        => __( 'Classifieds', 'premiumpress-classifieds' ),
-					'add_title'   => __( 'Add an ad', 'premiumpress-classifieds' ),
-					'theme_name'  => __( 'Classifieds theme', 'premiumpress-classifieds' ),
-					'theme_url'   => 'https://www.premiumpress.com/wordpress-classifieds-theme/',
-					'sections'    => array( 'contact', 'location' ),
-					'schema'      => '',
-					'reviews'     => false,
-					'filters'     => array(
-						array(
-							'field' => 'ct_type',
-							'type'  => 'select',
-						),
-						array(
-							'field' => 'price',
-							'type'  => 'range',
-						),
-						array(
-							'field' => 'condition',
-							'type'  => 'select',
-						),
-					),
-					'upgrade_rows' => array(
-						array( __( 'Ads, categories, tags and locations', 'premiumpress-classifieds' ), true, true ),
-						array( __( 'Search by keyword, category, location, price and distance', 'premiumpress-classifieds' ), true, true ),
-						array( __( 'For sale, for rent, swap and free ads', 'premiumpress-classifieds' ), true, true ),
-						array( __( 'OpenStreetMap map', 'premiumpress-classifieds' ), true, true ),
-						array( __( 'Front-end posting with moderation', 'premiumpress-classifieds' ), true, true ),
-						array( __( 'Mark as sold and favourites', 'premiumpress-classifieds' ), true, true ),
-						array( __( 'Ready-made homepage designs', 'premiumpress-classifieds' ), false, true ),
-						array( __( 'Buy now checkout with escrow', 'premiumpress-classifieds' ), false, true ),
-						array( __( 'Offers and price negotiation', 'premiumpress-classifieds' ), false, true ),
-						array( __( 'Questions and answers on ads', 'premiumpress-classifieds' ), false, true ),
-						array( __( 'Paid and featured ads, with packages', 'premiumpress-classifieds' ), false, true ),
-						array( __( 'Payment gateways', 'premiumpress-classifieds' ), false, true ),
-						array( __( 'Unlimited custom fields', 'premiumpress-classifieds' ), false, true ),
-						array( __( 'Country › City › Area locations', 'premiumpress-classifieds' ), false, true ),
-						array( __( 'Saved searches and alerts', 'premiumpress-classifieds' ), false, true ),
-						array( __( 'Member messaging and dashboard', 'premiumpress-classifieds' ), false, true ),
-						array( __( 'AI site generator', 'premiumpress-classifieds' ), false, true ),
-					),
-					'sorts'       => array(
-						'price_asc'  => array(
-							'label' => __( 'Price: low to high', 'premiumpress-classifieds' ),
-							'meta'  => 'price',
-							'order' => 'ASC',
-						),
-						'price_desc' => array(
-							'label' => __( 'Price: high to low', 'premiumpress-classifieds' ),
-							'meta'  => 'price',
-							'order' => 'DESC',
-						),
-					),
-					'fields'      => array(
-						// Stored exactly like the Classifieds theme: a term of ct_listing_type.
-						'ct_type'         => array(
-							'label'   => __( 'Ad type', 'premiumpress-classifieds' ),
-							'type'    => 'select',
-							'tax'     => PPClassifieds_Ads::TAX,
-							'options' => PPClassifieds_Ads::type_labels(),
-						),
-						'price'           => array(
-							'label' => __( 'Price', 'premiumpress-classifieds' ),
-							'type'  => 'number',
-							'money' => true,
-							'card'  => true,
-							'help'  => __( 'Leave empty for a free item or a swap.', 'premiumpress-classifieds' ),
-						),
-						PPClassifieds_Ads::PERIOD_META => array(
-							'label'   => __( 'Rent is charged', 'premiumpress-classifieds' ),
-							'type'    => 'select',
-							'options' => PPClassifieds_Ads::period_labels(),
-							'help'    => __( 'Only for items for rent.', 'premiumpress-classifieds' ),
-						),
-						'condition'       => array(
-							'label'   => __( 'Condition', 'premiumpress-classifieds' ),
-							'type'    => 'select',
-							'options' => array( 'New', 'Like new', 'Good', 'Fair', 'For parts' ),
-							'card'    => true,
-						),
-					),
-				),
-			)
-		);
+		// Each plugin's own site types, fields, filters and sorts.
+		self::$defs = (array) apply_filters( 'ppclassifieds_profiles', (array) require PPCLASSIFIEDS_DIR . 'includes/profile-data.php' );
 
 		return self::$defs;
 	}
 
 	/** @return array<int, string> Keys of released profiles, in registry order. */
 	public static function enabled(): array {
-		$on = (array) apply_filters( 'ppclassifieds_enabled_profiles', array( 'classifieds' ) );
+		$on = (array) apply_filters( 'ppclassifieds_enabled_profiles', array( PPCLASSIFIEDS_PROFILE ) );
 		return array_values( array_intersect( array_keys( self::all() ), $on ) );
 	}
 
@@ -161,7 +70,7 @@ final class PPClassifieds_Profiles {
 		$key = self::current_key();
 		if ( '' === $key ) {
 			$enabled = self::enabled();
-			$key     = $enabled ? $enabled[0] : 'classifieds';
+			$key     = $enabled ? $enabled[0] : PPCLASSIFIEDS_PROFILE;
 		}
 		$all = self::all();
 		return $all[ $key ] + array( 'key' => $key );
@@ -193,13 +102,42 @@ final class PPClassifieds_Profiles {
 		}
 	}
 
+	/** The word for the whole site, e.g. "directory" or "job board" (capitalised on request). */
+	public static function noun( bool $capital = false ): string {
+		$noun = (string) ( self::current()['noun'] ?? __( 'directory', 'premiumpress-classifieds' ) );
+		return $capital ? ucfirst( $noun ) : $noun;
+	}
+
+	/** One item, e.g. "listing", "ad", "job". */
+	public static function one( bool $capital = false ): string {
+		$one = (string) self::current()['singular'];
+		return $capital ? $one : mb_strtolower( $one );
+	}
+
+	/** Several items, e.g. "listings", "ads", "jobs". */
+	public static function many( bool $capital = false ): string {
+		$many = (string) self::current()['plural'];
+		return $capital ? $many : mb_strtolower( $many );
+	}
+
+	/** One item with its article, e.g. "a listing", "an ad". */
+	public static function a_one( bool $capital = false ): string {
+		$a = (string) ( self::current()['a_singular'] ?? '' );
+		if ( '' === $a ) {
+			/* translators: %s: singular item name, lowercase */
+			$a = sprintf( __( 'a %s', 'premiumpress-classifieds' ), self::one() );
+		}
+		return $capital ? ucfirst( $a ) : $a;
+	}
+
 	public static function has_section( string $section ): bool {
 		return in_array( $section, (array) self::current()['sections'], true );
 	}
 
 	/** @return array<string, array<string, mixed>> */
 	public static function fields(): array {
-		return (array) self::current()['fields'];
+		// The owner's list from Custom Fields once saved, else the site type's own.
+		return class_exists( 'PPClassifieds_Fields' ) ? PPClassifieds_Fields::active() : (array) self::current()['fields'];
 	}
 
 	/**
@@ -214,6 +152,10 @@ final class PPClassifieds_Profiles {
 		foreach ( self::enabled() as $key ) {
 			$out += (array) $all[ $key ]['fields'];
 		}
+		// Fields the owner added on Custom Fields.
+		if ( class_exists( 'PPClassifieds_Fields' ) ) {
+			$out += PPClassifieds_Fields::active();
+		}
 		return $out;
 	}
 
@@ -221,9 +163,9 @@ final class PPClassifieds_Profiles {
 	public static function theme_url( string $anchor = '' ): string {
 		$url = add_query_arg(
 			array(
-				'utm_source'   => 'classifieds-plugin',
+				'utm_source'   => PPCLASSIFIEDS_UTM,
 				'utm_medium'   => 'wp-admin',
-				'utm_campaign' => 'classifieds-plugin',
+				'utm_campaign' => PPCLASSIFIEDS_UTM,
 				'utm_term'     => 'wp-admin',
 			),
 			(string) self::current()['theme_url']
@@ -323,8 +265,12 @@ final class PPClassifieds_Profiles {
 	 */
 	public static function display_value( array $field, string $value ): string {
 		$value = trim( $value );
-		if ( '' === $value ) {
+		if ( '' === $value || 'title' === ( $field['type'] ?? '' ) ) {
 			return '';
+		}
+		if ( 'date' === ( $field['type'] ?? '' ) && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $value ) ) {
+			$ts = strtotime( $value . ' 12:00:00' );
+			return $ts ? wp_date( (string) get_option( 'date_format' ), $ts ) : $value;
 		}
 		if ( ! empty( $field['money'] ) && is_numeric( $value ) ) {
 			$n = (float) $value;

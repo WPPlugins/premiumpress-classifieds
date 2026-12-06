@@ -15,6 +15,9 @@ defined( 'ABSPATH' ) || exit;
 
 final class PPClassifieds_Geo {
 
+	/** New place lookups one visitor may start per hour. */
+	const VISITOR_LIMIT = 20;
+
 	const NOMINATIM   = 'https://nominatim.openstreetmap.org/search';
 	const CACHE_TTL   = MONTH_IN_SECONDS;
 	const AJAX_ACTION = 'ppclassifieds_geocode';
@@ -98,8 +101,36 @@ final class PPClassifieds_Geo {
 				'label' => (string) ( $rows[0]['display_name'] ?? $query ),
 			);
 		}
-		set_transient( $key, $result, self::CACHE_TTL );
+		// A place that wasn't found is remembered for a day only.
+		set_transient( $key, $result, $result ? self::CACHE_TTL : DAY_IN_SECONDS );
 		return $result ? $result : null;
+	}
+
+	/**
+	 * A visitor's search: answers already looked up come straight from the cache;
+	 * new lookups are limited per visitor and to one a second for the whole site,
+	 * as OpenStreetMap's usage policy asks.
+	 *
+	 * @return array{lat:float, lng:float, label:string}|null
+	 */
+	public static function geocode_for_visitor( string $query ): ?array {
+		$query = trim( $query );
+		if ( '' === $query || ! self::lookup_enabled() ) {
+			return null;
+		}
+		$cached = get_transient( 'ppclassifieds_geo_' . md5( strtolower( $query ) ) );
+		if ( is_array( $cached ) ) {
+			return $cached ? $cached : null;
+		}
+		$ip    = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
+		$who   = 'ppclassifieds_rl_geo_' . md5( $ip . wp_salt( 'nonce' ) );
+		$count = (int) get_transient( $who );
+		if ( $count >= self::VISITOR_LIMIT || get_transient( 'ppclassifieds_geo_busy' ) ) {
+			return null;
+		}
+		set_transient( $who, $count + 1, HOUR_IN_SECONDS );
+		set_transient( 'ppclassifieds_geo_busy', 1, 1 );
+		return self::geocode( $query );
 	}
 
 	/**
@@ -109,8 +140,8 @@ final class PPClassifieds_Geo {
 	 * @param WP_Post $post
 	 */
 	public function fill_coords( $post_id, $post ): void {
-		if ( ! self::lookup_enabled() || wp_is_post_revision( $post_id ) || ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) ) {
-			return;
+		if ( ! self::lookup_enabled() || wp_is_post_revision( $post_id ) || ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) || PPClassifieds_Porting::$writing ) {
+			return; // Imports look addresses up afterwards, in paced batches.
 		}
 		if ( PPClassifieds_Listing::coords( (int) $post_id ) ) {
 			return;
